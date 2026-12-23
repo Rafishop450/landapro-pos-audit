@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LandaPro POS • Register &amp; Sign In • Mini Thermal Slip &amp; Auto-Audit OS</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Dedicated Mount ONLY rendered during @media print for 58mm/80mm Mini Thermal Printers -->
+  <div id="thermal-print-mount"></div>
+
+  <!-- ======================================================================= -->
+  <!-- FULL-SCREEN PROFESSIONAL REGISTRATION, LOGIN & RECOVERY PORTAL          -->
+  <!-- ======================================================================= -->
+  <div id="auth-portal" class="auth-portal" style="display:none;">
+    <div class="auth-shell">
+      <!-- Left Showcase Column -->
+      <div class="auth-showcase">
+        <div>
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px;">
+            <div class="brand-logo" id="auth-brand-icon"></div>
+            <div>
+              <div style="font-size:19px;font-weight:800;letter-spacing:-0.3px;">LandaPro POS &amp; Auto-Audit</div>
+              <div style="font-size:12px;color:var(--text-soft);">Enterprise Retail, Mini-Slip &amp; Financial Audit OS</div>
+            </div>
+          </div>
+
+          <div class="auth-feature-list">
+            <div class="auth-feature-item">
+              <div class="auth-feature-icon" data-icon="store"></div>
+              <div>
+                <div style="font-size:13.5px;font-weight:800;">Dedicated Multi-Shop &amp; Staff Workspace</div>
+                <div style="font-size:12px;color:var(--text-soft);margin-top:2px;">Your registered Shop Name brands the entire POS, 58mm/80mm thermal receipts, price tags, and WhatsApp reminders.</div>
+              </div>
+            </div>
+            <div class="auth-feature-item">
+              <div class="auth-feature-icon" data-icon="camera"></div>
+              <div>
+                <div style="font-size:13.5px;font-weight:800;">2-Second "Snap &amp; Price" Automation</div>
+                <div style="font-size:12px;color:var(--text-soft);margin-top:2px;">Upload item photo + selling price — SKU barcode, color tag, bale unit cost, and profit margin calculate automatically.</div>
+              </div>
+            </div>
+            <div class="auth-feature-item">
+              <div class="auth-feature-icon" data-icon="chart"></div>
+              <div>
+                <div style="font-size:13.5px;font-weight:800;">Daily, Weekly &amp; Monthly Automated Audits</div>
+                <div style="font-size:12px;color:var(--text-soft);margin-top:2px;">Complete P&amp;L waterfall, Cash Drawer Z-Close, Bargain leakage guard, Bale break-even ROI, and Udhaar Khata.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Dynamic Thermal Slip Header Preview as Owner Types Shop Name! -->
+        <div>
+          <div style="font-size:10.5px;font-weight:700;letter-spacing:0.6px;color:var(--text-soft);margin-bottom:7px;text-transform:uppercase;">Live Mini Thermal Slip Header Preview</div>
+          <div class="auth-live-slip-preview">
+            <div style="font-size:13.5px;font-weight:900;text-transform:uppercase;" id="preview-slip-shopname">YOUR REGISTERED SHOP NAME</div>
+            <div style="font-size:10px;" id="preview-slip-address">Main Market Address • Tel: 0300-0000000</div>
+            <div style="border-top:1.5px dashed #000;margin:6px 0;"></div>
+            <div style="display:flex;justify-content:space-between;font-weight:700;">
+              <span>NET PAYABLE</span>
+              <span id="preview-slip-currency">Rs. 3,850</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Interactive Auth Form Column -->
+      <div class="auth-form-pane">
+        <div id="auth-welcome-banner" style="margin-bottom:14px;">
+          <div style="font-size:21px;font-weight:800;letter-spacing:-0.3px;" id="auth-heading">Welcome to LandaPro POS</div>
+          <div style="font-size:12.8px;color:var(--text-muted);margin-top:3px;" id="auth-subheading">Sign in to your shop counter or register your new shop workspace.</div>
+        </div>
+
+        <div class="auth-tabs" id="auth-tabs">
+          <button type="button" class="auth-tab-btn active" data-authtab="login">Sign In</button>
+          <button type="button" class="auth-tab-btn" data-authtab="register">Register New Shop</button>
+        </div>
+
+        <!-- FORM 1: SIGN IN -->
+        <form id="form-auth-login" style="display:flex;flex-direction:column;gap:13px;">
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:5px;">EMAIL, USERNAME, OR PHONE LOGIN ID *</label>
+            <input type="text" id="login-id" class="input" style="width:100%;padding:11px 13px;" required placeholder="e.g. mohsin@shop.com or owner" autocomplete="username" />
+          </div>
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:flex;justify-content:space-between;margin-bottom:5px;">
+              <span>PASSWORD *</span>
+              <a href="#" id="link-forgot-pw" style="color:#38bdf8;text-decoration:none;font-weight:600;">Forgot Password?</a>
+            </label>
+            <div class="pw-field-wrap">
+              <input type="password" id="login-password" class="input" style="width:100%;padding:11px 38px 11px 13px;" required placeholder="Enter your password" autocomplete="current-password" />
+              <button type="button" class="pw-toggle-btn" data-target="login-password" title="Show/Hide Password"><span data-icon="eye"></span></button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-success btn-lg" style="margin-top:4px;">
+            <span data-icon="unlock"></span> Sign In &amp; Open Shop POS
+          </button>
+        </form>
+
+        <!-- FORM 2: REGISTER NEW SHOP (WITH MANDATORY SHOP NAME) -->
+        <form id="form-auth-register" style="display:none;flex-direction:column;gap:11px;">
+          <div>
+            <label style="font-size:11.5px;color:var(--success-text);font-weight:800;display:block;margin-bottom:4px;">YOUR SHOP NAME * (SHOWN IN APP &amp; PRINTED ON EVERY SLIP)</label>
+            <input type="text" id="reg-shop-name" class="input" style="width:100%;padding:10px 13px;font-size:14.5px;font-weight:700;border-color:var(--success);" required placeholder="e.g. Al-Madina Imported Landa &amp; Blanket House" />
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">OWNER FULL NAME *</label>
+              <input type="text" id="reg-full-name" class="input" style="width:100%;" required placeholder="e.g. Muhammad Mohsin" />
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">EMAIL OR USERNAME LOGIN *</label>
+              <input type="text" id="reg-login-id" class="input" style="width:100%;" required placeholder="e.g. mohsin@shop.com" autocomplete="username" />
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">PASSWORD * (MIN 6 CHARS)</label>
+              <div class="pw-field-wrap">
+                <input type="password" id="reg-password" class="input" style="width:100%;padding-right:36px;" required minlength="6" placeholder="Create password" autocomplete="new-password" />
+                <button type="button" class="pw-toggle-btn" data-target="reg-password"><span data-icon="eye"></span></button>
+              </div>
+              <div class="pw-strength-bar"><div class="pw-strength-fill" id="reg-pw-strength"></div></div>
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">CONFIRM PASSWORD *</label>
+              <input type="password" id="reg-password-confirm" class="input" style="width:100%;" required minlength="6" placeholder="Confirm password" autocomplete="new-password" />
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">SHOP PHONE / WHATSAPP</label>
+              <input type="text" id="reg-shop-phone" class="input mono" style="width:100%;" placeholder="0300-1234567" />
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">SHOP ADDRESS / MARKET</label>
+              <input type="text" id="reg-shop-address" class="input" style="width:100%;" placeholder="Shop #12, Main Market" />
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+            <div>
+              <label style="font-size:10.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">CURRENCY</label>
+              <select id="reg-currency" class="input" style="width:100%;">
+                <option value="Rs.">Rs. (PKR)</option>
+                <option value="$">$ (USD)</option>
+                <option value="AED">AED</option>
+                <option value="SAR">SAR</option>
+                <option value="£">£ (GBP)</option>
+                <option value="€">€ (EUR)</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:10.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">MINI PRINTER</label>
+              <select id="reg-printer-width" class="input" style="width:100%;">
+                <option value="58mm">58mm Mini Roll</option>
+                <option value="80mm">80mm POS Roll</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:10.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">RECOVERY PIN</label>
+              <input type="text" id="reg-recovery-pin" class="input mono" style="width:100%;" placeholder="e.g. 7860" title="Used to reset your password if forgotten" />
+            </div>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:9px;font-size:12px;color:var(--text-soft);background:var(--bg-input);padding:9px 12px;border-radius:9px;border:1px solid var(--border);cursor:pointer;">
+            <input type="checkbox" id="reg-load-sample" checked style="width:16px;height:16px;" />
+            <span>Load starter sample stock (Blankets, Jackets, Sneakers) to test slips first <em>(clearable in 1 click)</em></span>
+          </label>
+
+          <button type="submit" class="btn btn-success btn-lg">
+            <span data-icon="store"></span> Register Shop &amp; Launch POS Workspace
+          </button>
+        </form>
+
+        <!-- FORM 3: SELF-SERVICE PASSWORD RECOVERY -->
+        <form id="form-auth-recover" style="display:none;flex-direction:column;gap:12px;">
+          <div style="font-size:12.5px;color:var(--text-soft);background:var(--bg-input);padding:10px 12px;border-radius:9px;border:1px solid var(--border);">
+            Enter your Login ID and the <strong>Security Recovery PIN</strong> you set during Shop Registration to reset your password.
+          </div>
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">LOGIN ID *</label>
+            <input type="text" id="rec-login-id" class="input" style="width:100%;" required placeholder="Your registered email or username" />
+          </div>
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">SECURITY RECOVERY PIN *</label>
+            <input type="password" id="rec-pin" class="input mono" style="width:100%;" required placeholder="e.g. 7860" />
+          </div>
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">NEW PASSWORD * (MIN 6 CHARS)</label>
+            <input type="password" id="rec-new-password" class="input" style="width:100%;" required minlength="6" placeholder="Enter new password" />
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-ghost" id="btn-back-to-login" style="flex:1;">Back to Sign In</button>
+            <button type="submit" class="btn btn-primary" style="flex:2;"><span data-icon="key"></span> Reset Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- AUTHENTICATED SHOP POS & AUTO-AUDIT WORKSPACE                           -->
+  <!-- ======================================================================= -->
+  <div id="app-shell" style="display:none;">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-logo" id="brand-logo-icon"></div>
+        <div>
+          <div class="brand-title" id="top-shop-name">SHOP WORKSPACE</div>
+          <div class="brand-sub">
+            <span style="display:inline-flex;align-items:center;gap:6px;"><i class="live-dot" id="net-live-dot"></i> <span id="net-status-text">Auto-Audit Active</span></span>
+            <span>•</span>
+            <span id="serial-status-pill" style="color:#38bdf8;font-weight:600;">58mm Thermal Ready</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" id="main-nav">
+        <button class="nav-btn active" data-tab="pos"><span data-icon="pos"></span> POS Counter <span class="kbd-hint">F1</span></button>
+        <button class="nav-btn" data-tab="snap"><span data-icon="camera"></span> Snap &amp; Price <span class="kbd-hint">F2</span></button>
+        <button class="nav-btn owner-only-tab" data-tab="audit"><span data-icon="chart"></span> Auto Audit <span class="kbd-hint">F3</span></button>
+        <button class="nav-btn owner-only-tab" data-tab="lots"><span data-icon="bale"></span> Bales / Lots</button>
+        <button class="nav-btn" data-tab="inventory"><span data-icon="tags"></span> Stock &amp; Tags</button>
+        <button class="nav-btn" data-tab="operations"><span data-icon="receipt"></span> Slips • Expenses • Khata</button>
+        <button class="nav-btn owner-only-tab" data-tab="settings"><span data-icon="printer"></span> Team &amp; Settings</button>
+      </nav>
+
+      <div class="top-kpis">
+        <div class="mini-kpi">
+          <span>Today Sales</span>
+          <strong id="hdr-today-sales">Rs. 0</strong>
+        </div>
+        <div class="mini-kpi owner-only-kpi">
+          <span>Net Profit</span>
+          <strong id="hdr-today-profit">Rs. 0</strong>
+        </div>
+        <div class="mini-kpi">
+          <span>Daily Goal</span>
+          <strong id="hdr-goal-pct" style="color:#38bdf8;">0%</strong>
+        </div>
+        <div class="mini-kpi">
+          <span>On Rack</span>
+          <strong id="hdr-live-stock" style="color:#a78bfa;">0 pcs</strong>
+        </div>
+
+        <button type="button" class="icon-pill-btn" id="btn-toggle-sound" title="Toggle POS Scan &amp; Sale Audio"></button>
+        <button type="button" class="icon-pill-btn" id="btn-toggle-theme" title="Switch Dark Luxe / Daylight Theme"></button>
+        <button type="button" class="icon-pill-btn" id="btn-toggle-lock" title="Quick Counter PIN Lock"></button>
+
+        <!-- Logged-In User Profile & Sign Out -->
+        <div class="user-profile-pill">
+          <span class="user-avatar" id="hdr-user-avatar">OW</span>
+          <div style="line-height:1.15;">
+            <div style="font-size:12px;font-weight:800;" id="hdr-user-name">Owner</div>
+            <div style="font-size:9.5px;color:#38bdf8;font-weight:800;" id="hdr-user-role">OWNER</div>
+          </div>
+          <button type="button" class="icon-pill-btn" id="btn-logout" title="Sign Out of Shop Account" style="width:30px;height:30px;border-radius:50%;margin-left:2px;"><span data-icon="logout"></span></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- TAB 1: VISUAL POS COUNTER -->
+      <section id="tab-pos" class="tab-section active">
+        <div class="pos-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title">
+                <span class="title-icon-box" data-icon="pos"></span>
+                <span id="pos-counter-shop-heading">Visual Landa Maal Counter</span>
+                <span class="badge badge-blue mono" id="pos-visible-count">0 items</span>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-ghost" id="btn-open-custom-cat-pos"><span data-icon="plus"></span> Custom Category</button>
+                <button class="btn btn-warning" id="btn-open-quick-loose"><span data-icon="scale"></span> Loose / Per-KG / Bundle <span class="kbd-hint">F8</span></button>
+                <button class="btn btn-primary" id="btn-go-snap-fast"><span data-icon="camera"></span> Snap &amp; Price</button>
+              </div>
+            </div>
+
+            <div class="pos-filters">
+              <div class="search-row">
+                <div class="search-wrap">
+                  <span data-icon="search"></span>
+                  <input type="text" id="pos-search" class="input" placeholder="Scan Barcode / Type SKU (LM-1001) + Enter, or search mink blanket, puffer, sneaker, size..." autocomplete="off" />
+                </div>
+                <select id="pos-price-filter" class="input">
+                  <option value="all">All Price Tiers</option>
+                  <option value="u1000">Under 1,000</option>
+                  <option value="1000_2500">1,000 – 2,500</option>
+                  <option value="2500_plus">Premium 2,500+</option>
+                </select>
+                <select id="pos-lot-filter" class="input">
+                  <option value="all">All Bales / Lots</option>
+                </select>
+              </div>
+              <div class="chip-bar" id="pos-category-chips"></div>
+              <div class="chip-bar" id="pos-color-chips"></div>
+            </div>
+
+            <div class="product-grid" id="pos-product-grid"></div>
+          </div>
+
+          <div class="panel cart-panel">
+            <div class="panel-header" style="margin-bottom:4px;">
+              <div class="panel-title">
+                <span class="title-icon-box" data-icon="receipt"></span>
+                <span>Active Customer Slip</span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-ghost" id="btn-park-cart" style="padding:5px 10px;font-size:11.5px;"><span data-icon="pause"></span> Hold</button>
+                <button class="btn btn-ghost" id="btn-resume-cart" style="padding:5px 10px;font-size:11.5px;display:none;"><span data-icon="play"></span> Held (<span id="held-count">0</span>)</button>
+                <button class="btn btn-danger" id="btn-clear-cart" style="padding:5px 10px;font-size:11.5px;"><span data-icon="trash"></span></button>
+              </div>
+            </div>
+
+            <div class="cart-items-list" id="cart-items-list"></div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;font-weight:600;">Extra Bill Bargain Off</label>
+                <input type="number" id="cart-bill-discount" class="input mono" style="width:100%;padding:7px 10px;" min="0" value="0" placeholder="0" />
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;font-weight:600;">Customer / Khata Account</label>
+                <select id="cart-customer-select" class="input" style="width:100%;padding:7px 10px;">
+                  <option value="">Walk-in Customer</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;" id="walkin-inputs-row">
+              <input type="text" id="cart-cust-name" class="input" style="padding:7px 10px;font-size:12px;" placeholder="Buyer Name (optional)" />
+              <input type="text" id="cart-cust-phone" class="input mono" style="padding:7px 10px;font-size:12px;" placeholder="WhatsApp 03XX... (optional)" />
+            </div>
+
+            <div class="cart-summary-box">
+              <div class="sum-row">
+                <span>Asking Subtotal (<span id="sum-qty" class="mono">0</span> pcs):</span>
+                <span id="sum-asking" class="mono">Rs. 0</span>
+              </div>
+              <div class="sum-row discount">
+                <span>Total Bargain Savings:</span>
+                <span id="sum-discount" class="mono">- Rs. 0</span>
+              </div>
+              <div class="sum-row owner-only-kpi" style="font-size:11.5px;color:#38bdf8;">
+                <span>Audited Net Profit on Slip:</span>
+                <span id="sum-est-profit" class="mono">Rs. 0</span>
+              </div>
+              <div class="sum-row grand">
+                <span>NET PAYABLE</span>
+                <span id="sum-grand">Rs. 0</span>
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-bottom:6px;font-weight:700;letter-spacing:0.5px;">SELECT PAYMENT CHANNEL</div>
+              <div class="pay-methods-grid" id="pay-methods-grid">
+                <button type="button" class="pay-btn active" data-pay="CASH"><span data-icon="cash"></span> Cash</button>
+                <button type="button" class="pay-btn" data-pay="EASYPAISA"><span data-icon="wallet"></span> EasyPaisa</button>
+                <button type="button" class="pay-btn" data-pay="JAZZCASH"><span data-icon="phone"></span> JazzCash</button>
+                <button type="button" class="pay-btn" data-pay="BANK"><span data-icon="bank"></span> Bank</button>
+                <button type="button" class="pay-btn" data-pay="SPLIT"><span data-icon="split"></span> Split</button>
+                <button type="button" class="pay-btn" data-pay="UDHAAR"><span data-icon="book"></span> Udhaar</button>
+              </div>
+            </div>
+
+            <div id="pay-cash-box" style="display:flex;flex-direction:column;gap:7px;">
+              <div class="denom-bar">
+                <button type="button" class="denom-btn" data-denom="exact">Exact</button>
+                <button type="button" class="denom-btn" data-denom="500">500</button>
+                <button type="button" class="denom-btn" data-denom="1000">1,000</button>
+                <button type="button" class="denom-btn" data-denom="2000">2,000</button>
+                <button type="button" class="denom-btn" data-denom="5000">5,000</button>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <input type="number" id="cash-tendered-input" class="input mono" style="width:48%;font-weight:800;" placeholder="Cash Tendered" />
+                <div style="flex:1;background:var(--bg-input);border:1px solid var(--border-light);border-radius:9px;padding:6px 11px;text-align:right;">
+                  <div style="font-size:9.5px;color:var(--text-muted);font-weight:700;letter-spacing:0.4px;">CHANGE TO RETURN</div>
+                  <div id="cash-change-display" class="mono" style="font-size:15.5px;font-weight:800;color:var(--warning-text);">Rs. 0</div>
+                </div>
+              </div>
+            </div>
+
+            <div id="pay-digital-box" style="display:none;">
+              <input type="text" id="digital-ref-input" class="input mono" style="width:100%;" placeholder="Transaction ID / Wallet Reference (Optional)" />
+            </div>
+
+            <div id="pay-split-box" style="display:none;grid-template-columns:1fr 1fr;gap:8px;">
+              <div>
+                <label style="font-size:10.5px;color:var(--text-muted);font-weight:600;">Cash Paid Now</label>
+                <input type="number" id="split-cash-input" class="input mono" style="width:100%;" value="0" min="0" />
+              </div>
+              <div>
+                <label style="font-size:10.5px;color:var(--text-muted);font-weight:600;">Digital Paid Now</label>
+                <input type="number" id="split-digital-input" class="input mono" style="width:100%;" value="0" min="0" />
+              </div>
+            </div>
+
+            <button class="btn btn-success btn-lg" id="btn-complete-sale">
+              <span data-icon="printer"></span>
+              <span>COMPLETE SALE &amp; PRINT MINI SLIP</span>
+              <span class="kbd-hint">F4</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SNAP & PRICE UPLOAD -->
+      <section id="tab-snap" class="tab-section">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">
+                <span class="title-icon-box" data-icon="camera"></span>
+                <span>Ultra-Fast "Snap &amp; Price" Upload Studio</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">
+                Upload 1 or 50 item photos and type selling price — SKU barcode, dominant color swatch, bale unit cost, POS card, and Daily/Weekly/Monthly profit audits happen automatically.
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-ghost" id="btn-open-custom-cat-snap"><span data-icon="plus"></span> New Custom Category</button>
+              <button class="btn btn-primary" id="btn-start-camera"><span data-icon="camera"></span> Live Camera</button>
+              <button class="btn btn-success" id="btn-save-all-snaps" style="display:none;"><span data-icon="check"></span> Save All to POS (<span id="snap-queue-count">0</span>)</button>
+              <button class="btn btn-warning" id="btn-save-and-print-tags" style="display:none;"><span data-icon="tags"></span> Save &amp; Print Mini Tags</button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:16px;background:var(--bg-input);padding:14px;border-radius:13px;border:1px solid var(--border);">
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:5px;font-weight:700;">LINK TO BALE / LOT (AUTO-COST)</label>
+              <select id="snap-default-lot" class="input" style="width:100%;"></select>
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;margin-bottom:5px;font-weight:700;">
+                <span>DEFAULT CATEGORY</span>
+                <a href="#" id="link-inline-custom-cat" style="color:#38bdf8;text-decoration:none;">+ Custom</a>
+              </label>
+              <select id="snap-default-cat" class="input category-select-dropdown" style="width:100%;"></select>
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:5px;font-weight:700;">CONDITION GRADE</label>
+              <select id="snap-default-grade" class="input" style="width:100%;">
+                <option value="A+ Branded">A+ Branded (Cream Grade)</option>
+                <option value="Grade A" selected>Grade A (First Choice)</option>
+                <option value="Grade B">Grade B (Economy)</option>
+                <option value="Clearance">Clearance Lot</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:5px;font-weight:700;">RACK / ZONE LOCATION</label>
+              <input type="text" id="snap-default-rack" class="input" style="width:100%;" placeholder="e.g. Blanket Wall A1 / Rack B2" />
+            </div>
+          </div>
+
+          <div id="camera-live-panel" style="display:none;background:var(--bg-input);border:1px solid #38bdf8;border-radius:14px;padding:16px;margin-bottom:16px;text-align:center;">
+            <video id="camera-video" autoplay playsinline style="max-width:460px;width:100%;border-radius:12px;background:#000;"></video>
+            <div style="margin-top:12px;display:flex;justify-content:center;gap:10px;">
+              <button class="btn btn-success" id="btn-capture-frame"><span data-icon="camera"></span> Capture Item Frame</button>
+              <button class="btn btn-danger" id="btn-stop-camera"><span data-icon="x"></span> Close Camera</button>
+            </div>
+          </div>
+
+          <div class="dropzone" id="snap-dropzone">
+            <input type="file" id="snap-file-input" accept="image/*" multiple style="display:none;" />
+            <div style="width:56px;height:56px;border-radius:16px;background:rgba(56,189,248,0.15);color:#38bdf8;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;" id="dropzone-hero-icon"></div>
+            <div style="font-size:16.5px;font-weight:800;color:var(--text-main);">Drop Single or Bulk Item Photos Here, Click to Browse, or Paste (Ctrl+V)</div>
+            <div style="font-size:12.8px;color:var(--text-muted);margin-top:5px;">
+              Supports Mink Blankets, Comforters, Jackets, Sneakers, Curtains &amp; Custom Categories — Type price &amp; press <strong>Enter</strong> to rapid-save!
+            </div>
+          </div>
+
+          <div class="snap-queue-grid" id="snap-queue-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: AUTOMATED DAILY, WEEKLY, MONTHLY AUDIT ENGINE -->
+      <section id="tab-audit" class="tab-section">
+        <div class="panel" style="margin-bottom:18px;">
+          <div class="panel-header" style="margin-bottom:0;">
+            <div>
+              <div class="panel-title">
+                <span class="title-icon-box" data-icon="chart"></span>
+                <span>Automated Financial, Inventory &amp; Anti-Leakage Audit</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:3px;" id="audit-period-label">Auditing Window: Today</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button class="chip active audit-period-btn" data-period="daily">Today (Daily)</button>
+              <button class="chip audit-period-btn" data-period="yesterday">Yesterday</button>
+              <button class="chip audit-period-btn" data-period="weekly">Weekly (7 Days)</button>
+              <button class="chip audit-period-btn" data-period="monthly">Monthly (This Month)</button>
+              <button class="chip audit-period-btn" data-period="last30">Last 30 Days</button>
+              <button class="chip audit-period-btn" data-period="all">All-Time</button>
+              <input type="date" id="audit-custom-start" class="input" style="padding:5px 8px;font-size:12px;" />
+              <input type="date" id="audit-custom-end" class="input" style="padding:5px 8px;font-size:12px;" />
+              <button class="btn btn-ghost" id="btn-audit-custom" style="padding:6px 11px;font-size:12px;">Apply</button>
+              <button class="btn btn-primary" id="btn-print-z-slip" style="padding:7px 13px;font-size:12px;"><span data-icon="printer"></span> Thermal Audit Z-Slip</button>
+              <button class="btn btn-success" id="btn-open-day-close" style="padding:7px 13px;font-size:12px;"><span data-icon="lock"></span> Nightly Z-Close</button>
+              <button class="btn btn-ghost" id="btn-export-audit-csv" style="padding:7px 12px;font-size:12px;"><span data-icon="download"></span> CSV</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="insights-grid" id="audit-smart-insights"></div>
+        <div class="kpi-grid" id="audit-kpi-grid"></div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="trendUp"></span> Automated Profit &amp; Loss (P&amp;L) Statement</div>
+            </div>
+            <table class="data-table" id="audit-pnl-table"></table>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="bank"></span> Cash Drawer, Wallets &amp; Payables Audit</div>
+            </div>
+            <table class="data-table" id="audit-drawer-table"></table>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="chart"></span> Revenue vs. Pure Net Profit Vector Chart</div>
+            </div>
+            <div id="audit-daily-chart"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="layers"></span> Category Profit &amp; Discount Share</div>
+            </div>
+            <div id="audit-category-table-wrap"></div>
+          </div>
+        </div>
+
+        <!-- Per-Cashier / Staff Counter Performance Audit -->
+        <div class="panel" style="margin-bottom:18px;">
+          <div class="panel-header">
+            <div class="panel-title"><span class="title-icon-box" data-icon="users"></span> Staff / Counter Sales &amp; Bargain Discipline Audit</div>
+          </div>
+          <div id="audit-cashier-wrap"></div>
+        </div>
+
+        <div class="panel" style="margin-bottom:18px;">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title"><span class="title-icon-box" data-icon="alert"></span> Stock Aging &amp; Dead-Stock Clearance Intelligence</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Automatically tracks unsold uploaded items by age so shop capital rotates smoothly</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-warning" id="btn-markdown-aging-20" style="font-size:12px;padding:7px 12px;"><span data-icon="bolt"></span> Markdown 15d+ Stock (-20%)</button>
+              <button class="btn btn-danger" id="btn-markdown-aging-35" style="font-size:12px;padding:7px 12px;"><span data-icon="tags"></span> Clearance 30d+ Stock (-35%)</button>
+            </div>
+          </div>
+          <div id="audit-aging-buckets" style="margin-bottom:12px;"></div>
+          <div id="audit-aging-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="title-icon-box" data-icon="shield"></span> Tamper-Evident Operational &amp; Discount Audit Log</div>
+          </div>
+          <div style="max-height:330px;overflow-y:auto;">
+            <table class="data-table" id="audit-logs-table"></table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: BALES / LOTS ("GATH") ROI & SUPPLIER PAYABLE TRACKER -->
+      <section id="tab-lots" class="tab-section">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="bale"></span> Register Purchased Bale / Lot ("Gath / Container")</div>
+            </div>
+            <form id="form-add-lot" style="display:grid;grid-template-columns:1fr 1fr;gap:11px;">
+              <div style="grid-column:span 2;">
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Bale / Container Lot Title *</label>
+                <input type="text" id="lot-name" class="input" style="width:100%;" required placeholder="e.g. Korean 2-Ply Embossed Mink Blankets 100kg Bale" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Wholesale Supplier / Depot</label>
+                <input type="text" id="lot-supplier" class="input" style="width:100%;" placeholder="e.g. Karachi Shershah / Quetta Depot" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);display:flex;justify-content:space-between;font-weight:600;">
+                  <span>Primary Category</span>
+                  <a href="#" id="link-lot-custom-cat" style="color:#38bdf8;text-decoration:none;">+ Custom</a>
+                </label>
+                <select id="lot-category" class="input category-select-dropdown" style="width:100%;"></select>
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Bale Purchase Price *</label>
+                <input type="number" id="lot-cost" class="input mono" style="width:100%;" required min="0" placeholder="48000" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Transport / Loader / Mazdoori</label>
+                <input type="number" id="lot-transport" class="input mono" style="width:100%;" value="1500" min="0" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Cash Paid to Supplier Now</label>
+                <input type="number" id="lot-paid" class="input mono" style="width:100%;" min="0" placeholder="Leave blank if paid in full" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Expected Usable Pieces *</label>
+                <input type="number" id="lot-pieces" class="input mono" style="width:100%;" required min="1" value="40" />
+              </div>
+              <div style="grid-column:span 2;display:flex;justify-content:space-between;align-items:center;padding:9px 12px;background:var(--bg-input);border:1px solid var(--success);border-radius:9px;">
+                <span style="font-size:12px;color:var(--text-soft);">Auto-Allocated Unit Cost &amp; Supplier Balance:</span>
+                <span id="lot-avg-preview" class="mono" style="color:var(--success-text);font-weight:800;">Rs. 0 / pc</span>
+              </div>
+              <div style="grid-column:span 2;">
+                <button type="submit" class="btn btn-success" style="width:100%;"><span data-icon="plus"></span> Register Bale &amp; Track Break-Even</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="target"></span> Bale Break-Even &amp; Supplier Credit Audit</div>
+            </div>
+            <div style="font-size:13px;color:var(--text-soft);line-height:1.65;display:flex;flex-direction:column;gap:11px;">
+              <p><strong>1. Zero Manual Costing:</strong> Link a Rs. 54,000 Mink Blanket bale (36 pcs) when snapping photos, and every blanket automatically receives a Rs. 1,500 unit cost.</p>
+              <p><strong>2. Wholesale Dealer Payable ("Mahajan Udhaar"):</strong> If you buy a bale on partial advance, enter what you paid now—the remaining dealer balance is tracked and settled cleanly in 1 click.</p>
+              <p><strong>3. Live Break-Even Milestone:</strong> Watch real-time cash recovered against bale cost until the bale crosses 100% break-even into pure take-home profit.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="title-icon-box" data-icon="bale"></span> Active Bales / Lots Break-Even &amp; Supplier Payable Audit</div>
+          </div>
+          <div id="lots-roi-cards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(350px,1fr));gap:15px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: FULL STOCK CATALOG & MINI THERMAL PRICE TAGS -->
+      <section id="tab-inventory" class="tab-section">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="title-icon-box" data-icon="tags"></span> Stock Catalog, Item Editor &amp; Mini Price Tag Printer</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <div class="search-wrap" style="min-width:220px;">
+                <span data-icon="search"></span>
+                <input type="text" id="inv-search" class="input" placeholder="Search SKU, blanket, jacket, rack..." />
+              </div>
+              <select id="inv-status-filter" class="input">
+                <option value="available">Available on Rack</option>
+                <option value="sold">Sold Items</option>
+                <option value="all">All Items</option>
+              </select>
+              <button class="btn btn-ghost" id="btn-manage-categories-inv"><span data-icon="palette"></span> Manage Categories</button>
+              <button class="btn btn-primary" id="btn-print-selected-tags"><span data-icon="printer"></span> Print Selected Price Tags</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table" id="inventory-table"></table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: RECEIPTS & PARTIAL RETURNS • SHOP EXPENSES • UDHAAR KHATA -->
+      <section id="tab-operations" class="tab-section">
+        <div class="grid-3">
+          <div class="panel" style="grid-column:span 2;">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="receipt"></span> Customer Slips, Reprint &amp; Single-Item / Full Return</div>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="sales-search-input" class="input mono" placeholder="Scan/Type Slip # (RCP-...) or Buyer" />
+                <button class="btn btn-primary" id="btn-search-sales"><span data-icon="search"></span> Find</button>
+              </div>
+            </div>
+            <div style="max-height:390px;overflow-y:auto;">
+              <table class="data-table" id="sales-history-table"></table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="wallet"></span> Daily Shop Expenses</div>
+            </div>
+            <form id="form-add-expense" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+              <select id="exp-category" class="input">
+                <option value="Tea & Refreshment">Tea &amp; Counter Refreshment</option>
+                <option value="Transport/Loader">Rickshaw / Bale Loader</option>
+                <option value="Packaging/Bags">Blanket Zip-Bags &amp; Shopping Bags</option>
+                <option value="Electricity/Utility">Electricity / Generator / Internet</option>
+                <option value="Shop Rent">Shop Rent</option>
+                <option value="Staff Salary">Staff Daily / Monthly Wage</option>
+                <option value="Repair/Misc">Steam Press / Dry-Clean / Misc</option>
+              </select>
+              <input type="text" id="exp-title" class="input" required placeholder="Expense detail (e.g. Zipper Bags for Blankets)" />
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <input type="number" id="exp-amount" class="input mono" required min="1" placeholder="Amount" />
+                <select id="exp-source" class="input">
+                  <option value="CASH">From Cash Drawer</option>
+                  <option value="DIGITAL">From Wallet/Bank</option>
+                </select>
+              </div>
+              <button type="submit" class="btn btn-warning"><span data-icon="plus"></span> Log Expense into Auto-Audit</button>
+            </form>
+            <div style="max-height:220px;overflow-y:auto;">
+              <table class="data-table" id="expenses-list-table"></table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="title-icon-box" data-icon="book"></span> Customer &amp; Wholesale Reseller Udhaar (Khata) Ledger</div>
+            <button class="btn btn-primary" id="btn-open-add-customer"><span data-icon="plus"></span> Add Khata Customer</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table" id="customers-khata-table"></table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: TEAM ACCOUNTS, MINI THERMAL PRINTER & SHOP SETTINGS -->
+      <section id="tab-settings" class="tab-section">
+        <!-- Team & Staff Cashier Login Accounts -->
+        <div class="panel" style="margin-bottom:18px;">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title"><span class="title-icon-box" data-icon="users"></span> Team &amp; Staff Counter Login Accounts</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Create individual logins for Cashiers or Managers — Cashiers can sell &amp; print thermal slips without seeing Owner Profit or Bale Costs.</div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-ghost" id="btn-open-change-pw"><span data-icon="key"></span> Change My Password</button>
+              <button type="button" class="btn btn-primary" id="btn-open-add-staff"><span data-icon="plus"></span> Add Cashier / Manager Login</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table" id="staff-accounts-table"></table>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="title-icon-box" data-icon="settings"></span> Registered Shop Identity, Targets &amp; Audit Rules</div>
+            </div>
+            <form id="form-settings" style="display:grid;grid-template-columns:1fr 1fr;gap:11px;">
+              <div style="grid-column:span 2;">
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Registered Shop Name (Displayed in Header &amp; Printed on Every Slip)</label>
+                <input type="text" id="set-shop-name" class="input" style="width:100%;" required />
+              </div>
+              <div style="grid-column:span 2;">
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Shop Tagline</label>
+                <input type="text" id="set-shop-tagline" class="input" style="width:100%;" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Shop Address</label>
+                <input type="text" id="set-shop-address" class="input" style="width:100%;" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Phone / WhatsApp</label>
+                <input type="text" id="set-shop-phone" class="input mono" style="width:100%;" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Currency Symbol</label>
+                <input type="text" id="set-currency" class="input mono" style="width:100%;" placeholder="Rs." />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Daily Opening Cash Float</label>
+                <input type="number" id="set-opening-float" class="input mono" style="width:100%;" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Daily Sales Target Goal</label>
+                <input type="number" id="set-daily-target" class="input mono" style="width:100%;" placeholder="18000" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Auto-Cost Ratio (0.42 = 42%)</label>
+                <input type="number" step="0.01" min="0.05" max="0.95" id="set-cost-ratio" class="input mono" style="width:100%;" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Max Bargain Discount % Alert</label>
+                <input type="number" id="set-max-disc" class="input mono" style="width:100%;" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Quick Counter Lock PIN</label>
+                <input type="password" maxlength="8" id="set-owner-pin" class="input mono" style="width:100%;" placeholder="Optional e.g. 1234" />
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Mini Thermal Paper Roll Size</label>
+                <select id="set-printer-width" class="input" style="width:100%;">
+                  <option value="58mm">58mm (2-Inch Mini Thermal Printer)</option>
+                  <option value="80mm">80mm (3-Inch Restaurant POS Printer)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Auto-Trigger Print Slip on Sale</label>
+                <select id="set-auto-print" class="input" style="width:100%;">
+                  <option value="false">Preview Slip First (1-Click Print)</option>
+                  <option value="true">Auto-Print Immediately on Sale</option>
+                </select>
+              </div>
+              <div style="grid-column:span 2;">
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Show Customer Bargain Savings on Slip</label>
+                <select id="set-show-savings" class="input" style="width:100%;">
+                  <option value="true">Yes — Print Special Savings Box</option>
+                  <option value="false">No — Hide Savings Box</option>
+                </select>
+              </div>
+              <div style="grid-column:span 2;">
+                <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Slip Exchange / Return Policy Footer Note</label>
+                <input type="text" id="set-footer-note" class="input" style="width:100%;" />
+              </div>
+              <div style="grid-column:span 2;">
+                <button type="submit" class="btn btn-success" style="width:100%;"><span data-icon="check"></span> Save Shop &amp; Mini Printer Configuration</button>
+              </div>
+            </form>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:18px;">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title"><span class="title-icon-box" data-icon="printer"></span> Mini Thermal Printer Hardware &amp; Test Slip</div>
+              </div>
+              <p style="font-size:13px;color:var(--text-soft);line-height:1.55;margin-bottom:13px;">
+                Compatible with <strong>all 58mm &amp; 80mm USB / Bluetooth Mini Thermal Printers</strong>. Print via standard Windows Printer driver OR connect directly over USB/Serial Raw ESC/POS:
+              </p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" id="btn-connect-escpos"><span data-icon="bolt"></span> Connect Direct USB/Serial ESC/POS</button>
+                <button type="button" class="btn btn-success" id="btn-test-thermal-slip"><span data-icon="receipt"></span> Preview Sample Restaurant-Style Slip</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title"><span class="title-icon-box" data-icon="phone"></span> Mobile Phone Wi-Fi / Cloud Camera Companion</div>
+              </div>
+              <p style="font-size:13px;color:var(--text-soft);line-height:1.55;margin-bottom:9px;">
+                Open your Render URL (or local Wi-Fi link below) on your smartphone, sign in to your shop account, and snap item photos + prices straight onto the counter POS:
+              </p>
+              <div id="lan-urls-box" class="mono" style="background:var(--bg-input);border:1px solid #38bdf8;padding:11px 14px;border-radius:10px;color:#38bdf8;font-size:13.5px;font-weight:700;"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title"><span class="title-icon-box" data-icon="shield"></span> Portable Cloud Backup, VPS Migration &amp; Reset</div>
+              </div>
+              <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
+                Download a complete portable <code class="mono">.json</code> snapshot (including all embedded item photos!) to migrate seamlessly between Render and your own VPS anytime.
+              </p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <a href="/api/backup" class="btn btn-ghost" style="text-decoration:none;"><span data-icon="download"></span> Download Full Backup (.json)</a>
+                <button type="button" class="btn btn-primary" id="btn-restore-backup"><span data-icon="upload"></span> Restore Backup (.json)</button>
+                <input type="file" id="restore-backup-file" accept=".json,application/json" style="display:none;" />
+                <button type="button" class="btn btn-danger" id="btn-reset-fresh"><span data-icon="trash"></span> Clear Shop Data &amp; Start Empty</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL 1: MINI THERMAL SLIP PREVIEW, PRINT & PNG DOWNLOAD -->
+  <div class="modal-backdrop" id="modal-slip">
+    <div class="modal-box" style="max-width:540px;">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span class="title-icon-box" data-icon="receipt"></span>
+          <span id="slip-modal-title">Customer Mini Thermal Slip</span>
+        </div>
+        <button class="btn btn-ghost" id="btn-close-slip-modal" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+
+      <div style="display:flex;gap:6px;margin-bottom:12px;justify-content:center;flex-wrap:wrap;" id="slip-size-switcher">
+        <button class="chip active" data-slipsize="58mm">58mm Mini Roll</button>
+        <button class="chip" data-slipsize="80mm">80mm Restaurant Roll</button>
+        <button class="chip" data-slipsize="express">Compact Token Slip</button>
+      </div>
+
+      <div class="thermal-preview-shell" id="slip-preview-container"></div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:14px;">
+        <button class="btn btn-success" id="btn-print-slip-now" style="grid-column:span 3;padding:13px;font-size:14.5px;">
+          <span data-icon="printer"></span> PRINT SLIP ON MINI PRINTER NOW (Enter)
+        </button>
+        <button class="btn btn-primary" id="btn-raw-escpos-now"><span data-icon="bolt"></span> Direct ESC/POS</button>
+        <button class="btn btn-ghost" id="btn-download-slip-png"><span data-icon="image"></span> Save Slip PNG</button>
+        <a id="btn-whatsapp-slip" href="#" target="_blank" rel="noopener" class="btn btn-ghost" style="text-decoration:none;"><span data-icon="whatsapp"></span> WhatsApp</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: CUSTOM CATEGORY STUDIO -->
+  <div class="modal-backdrop" id="modal-custom-category">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span class="title-icon-box" data-icon="palette"></span>
+          <span>Custom Category Studio — Create, Save &amp; Select</span>
+        </div>
+        <button class="btn btn-ghost" onclick="closeModal('modal-custom-category')" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+
+      <form id="form-custom-category" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">NEW CATEGORY NAME *</label>
+          <input type="text" id="cc-name" class="input" style="width:100%;font-size:14.5px;font-weight:700;" required placeholder="e.g. Turkish Embossed Wedding Blankets / Velvet Shawls" />
+        </div>
+
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px;">
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">DEPARTMENT GROUP</label>
+            <select id="cc-group" class="input" style="width:100%;">
+              <option value="Custom Shop Categories">Custom Shop Categories</option>
+              <option value="Blankets & Bedding">Blankets &amp; Bedding</option>
+              <option value="Outerwear & Apparel">Outerwear &amp; Apparel</option>
+              <option value="Footwear & Bags">Footwear &amp; Bags</option>
+              <option value="Home & Container Surplus">Home &amp; Container Surplus</option>
+              <option value="Special & Wholesale">Special &amp; Wholesale</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">BADGE COLOR</label>
+            <input type="color" id="cc-color" class="input" style="width:100%;height:39px;padding:3px;" value="#10b981" />
+          </div>
+        </div>
+
+        <div>
+          <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:5px;">CHOOSE VECTOR CATEGORY ICON</label>
+          <div class="icon-picker-grid" id="cc-icon-picker"></div>
+        </div>
+
+        <button type="submit" class="btn btn-success btn-lg">
+          <span data-icon="check"></span> Save Category Permanently &amp; Select Now
+        </button>
+      </form>
+
+      <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px;">
+        <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:8px;">YOUR SAVED CUSTOM CATEGORIES</div>
+        <div id="custom-categories-saved-list" style="display:flex;gap:7px;flex-wrap:wrap;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: LOOSE PIECE / PER-KG TOL MAAL / BUNDLE CALCULATOR -->
+  <div class="modal-backdrop" id="modal-quick-loose">
+    <div class="modal-box" style="max-width:490px;">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span class="title-icon-box" data-icon="scale"></span>
+          <span>Quick Counter Loose / Per-KG Tol Maal / Bundle</span>
+        </div>
+        <button class="btn btn-ghost" onclick="closeModal('modal-quick-loose')" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+
+      <div style="display:flex;gap:6px;margin-bottom:12px;" id="ql-mode-tabs">
+        <button type="button" class="chip active" data-qlmode="piece">Single / Loose Piece</button>
+        <button type="button" class="chip" data-qlmode="kg">Per-KG Weight (Tol Maal)</button>
+        <button type="button" class="chip" data-qlmode="bundle">Multi-Item Bundle Deal</button>
+      </div>
+
+      <form id="form-quick-loose" style="display:flex;flex-direction:column;gap:11px;">
+        <div id="ql-kg-box" style="display:none;grid-template-columns:1fr 1fr;gap:9px;background:var(--bg-input);padding:11px;border-radius:10px;border:1px solid var(--border);">
+          <div>
+            <label style="font-size:11px;color:var(--text-muted);font-weight:700;">WEIGHT IN KG *</label>
+            <input type="number" step="0.01" min="0.05" id="ql-weight-kg" class="input mono" style="width:100%;" placeholder="e.g. 2.40" />
+          </div>
+          <div>
+            <label style="font-size:11px;color:var(--text-muted);font-weight:700;">RATE PER KG *</label>
+            <input type="number" min="1" id="ql-rate-kg" class="input mono" style="width:100%;" placeholder="e.g. 750" />
+          </div>
+        </div>
+
+        <div id="ql-bundle-box" style="display:none;background:var(--bg-input);padding:11px;border-radius:10px;border:1px solid var(--border);">
+          <label style="font-size:11px;color:var(--text-muted);font-weight:700;">PIECES IN BUNDLE DEAL</label>
+          <input type="number" min="2" id="ql-bundle-pcs" class="input mono" style="width:100%;margin-top:4px;" value="3" />
+        </div>
+
+        <div>
+          <label style="font-size:11.5px;color:var(--text-muted);font-weight:700;" id="ql-price-label">TOTAL SELLING PRICE * (AUTO-AUDITED)</label>
+          <input type="number" id="ql-price" class="price-hero-input" required min="1" placeholder="Enter Price e.g. 1200" />
+        </div>
+
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:9px;">
+          <div>
+            <label style="font-size:11.5px;color:var(--text-muted);display:flex;justify-content:space-between;font-weight:600;">
+              <span>Category</span>
+              <a href="#" id="link-ql-custom-cat" style="color:#38bdf8;text-decoration:none;">+ Custom</a>
+            </label>
+            <select id="ql-category" class="input category-select-dropdown" style="width:100%;"></select>
+          </div>
+          <div id="ql-qty-wrap">
+            <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Quantity</label>
+            <input type="number" id="ql-qty" class="input mono" style="width:100%;" value="1" min="1" />
+          </div>
+        </div>
+
+        <div>
+          <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Item / Blanket / Bundle Description (Optional)</label>
+          <input type="text" id="ql-title" class="input" style="width:100%;" placeholder="e.g. Baby Fleece Blanket / Cut-Piece Curtain Lot" />
+        </div>
+
+        <div>
+          <label style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Optional Counter Photo</label>
+          <input type="file" id="ql-photo" accept="image/*" capture="environment" class="input" style="width:100%;" />
+        </div>
+
+        <button type="submit" class="btn btn-success btn-lg"><span data-icon="plus"></span> Add Directly to Customer Slip</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 4: NIGHTLY Z-REPORT CASH DRAWER RECONCILIATION -->
+  <div class="modal-backdrop" id="modal-day-close">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="panel-header">
+        <div class="panel-title"><span class="title-icon-box" data-icon="lock"></span> Nightly Cash Drawer Count &amp; Z-Report Slip</div>
+        <button class="btn btn-ghost" onclick="closeModal('modal-day-close')" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+      <form id="form-day-close" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="background:var(--bg-input);padding:13px;border-radius:11px;border:1px solid var(--border);font-size:13px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+            <span style="color:var(--text-muted);">System Expected Cash in Drawer:</span>
+            <strong id="zc-expected-cash" class="mono" style="color:var(--success-text);font-size:16px;">Rs. 0</strong>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);">
+            (Opening Float + Today Cash Sales + Khata Cash Collected − Cash Expenses)
+          </div>
+        </div>
+        <div>
+          <label style="font-size:12px;color:var(--text-soft);font-weight:700;display:block;margin-bottom:4px;">ACTUAL PHYSICAL CASH COUNTED IN DRAWER *</label>
+          <input type="number" id="zc-counted-cash" class="price-hero-input" required min="0" />
+        </div>
+        <div>
+          <label style="font-size:12px;color:var(--text-soft);font-weight:600;display:block;margin-bottom:4px;">Shift Closing Notes (Optional)</label>
+          <input type="text" id="zc-notes" class="input" style="width:100%;" placeholder="e.g. Verified &amp; closed by Owner" />
+        </div>
+        <button type="submit" class="btn btn-success btn-lg"><span data-icon="check"></span> Lock Day Audit &amp; Print Z-Report Slip</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 5: DYNAMIC UTILITY MODAL (KHATA / STAFF / ITEM EDIT / PARTIAL RETURN) -->
+  <div class="modal-backdrop" id="modal-khata">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="panel-header">
+        <div class="panel-title"><span class="title-icon-box" data-icon="book"></span> <span id="khata-modal-title">Modal</span></div>
+        <button class="btn btn-ghost" onclick="closeModal('modal-khata')" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+      <div id="khata-modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/icons.js"></script>
+  <script src="/thermal.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

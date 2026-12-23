@@ -1,0 +1,1620 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { URL } = require('node:url');
+
+const {
+  db,
+  UPLOADS_DIR,
+  BACKUPS_DIR,
+  plain,
+  plainAll,
+  formatLocalDate,
+  formatLocalDateTime,
+  shiftDays,
+  hashSecret,
+  verifySecret,
+  hasAnyRegisteredUsers,
+  registerShopAndOwner,
+  authenticateUser,
+  resetPasswordWithRecoveryPin,
+  getSessionAuth,
+  destroySession,
+  listShopStaff,
+  createStaffMember,
+  updateStaffMember,
+  getSettings,
+  updateSettings,
+  getCategories,
+  addCustomCategory,
+  deleteCategory,
+  logAudit,
+  generateNextSku,
+  generateNextLotCode,
+  generateNextReceiptNo,
+  computeAuditReport
+} = require('./db');
+
+const PORT = Number(process.env.PORT || 4550);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const SESSION_COOKIE = 'landapro_session';
+
+// Map<res, shopId>
+const sseClients = new Map();
+
+function broadcastEvent(shopId, eventName, payload = {}) {
+  const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const [res, clientShopId] of sseClients.entries()) {
+    if (Number(clientShopId) !== Number(shopId)) continue;
+    try {
+      res.write(msg);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+function getLanUrls(port) {
+  const nets = os.networkInterfaces();
+  const urls = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        urls.push(`http://${net.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon'
+};
+
+function sendJson(res, statusCode, obj, extraHeaders = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  });
+  res.end(body);
+}
+
+function extractSessionToken(req) {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  const cookieHeader = req.headers.cookie || '';
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(`${SESSION_COOKIE}=`)) {
+      return trimmed.slice(SESSION_COOKIE.length + 1).trim();
+    }
+  }
+  return '';
+}
+
+function buildSessionCookieHeader(token, maxAgeSeconds = 30 * 86400) {
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax`;
+}
+
+function readJsonBody(req, maxBytes = 40 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload too large (max 40MB)'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function saveBase64Image(shopId, dataUrl, prefix = 'item') {
+  if (!dataUrl || typeof dataUrl !== 'string') return '';
+  if (dataUrl.startsWith('/uploads/')) return dataUrl;
+
+  const match = dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (!match) return '';
+
+  let ext = match[1].toLowerCase();
+  if (ext === 'jpeg') ext = 'jpg';
+  if (ext === 'svg+xml') ext = 'svg';
+  if (!['jpg', 'png', 'webp', 'svg', 'gif'].includes(ext)) ext = 'jpg';
+
+  const mime = MIME_TYPES['.' + ext] || 'image/jpeg';
+  const b64 = match[2];
+  const buf = Buffer.from(b64, 'base64');
+  const filename = `${prefix}_s${shopId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const fullPath = path.join(UPLOADS_DIR, filename);
+  fs.writeFileSync(fullPath, buf);
+
+  try {
+    db.prepare(`
+      INSERT OR REPLACE INTO media_files (filename, shop_id, mime_type, data_b64, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(filename, Number(shopId), mime, b64, formatLocalDateTime());
+  } catch (err) {
+    console.error('Media mirror warning:', err.message);
+  }
+  return `/uploads/${filename}`;
+}
+
+function resolvePeriodDates(period, customStart, customEnd) {
+  const today = formatLocalDate();
+  if (period === 'custom' && customStart && customEnd) {
+    return {
+      startDate: customStart,
+      endDate: customEnd,
+      prevStartDate: shiftDays(customStart, -7),
+      prevEndDate: shiftDays(customStart, -1)
+    };
+  }
+  if (period === 'yesterday') {
+    const y = shiftDays(today, -1);
+    const yPrev = shiftDays(today, -2);
+    return { startDate: y, endDate: y, prevStartDate: yPrev, prevEndDate: yPrev };
+  }
+  if (period === 'weekly') {
+    const start = shiftDays(today, -6);
+    return {
+      startDate: start,
+      endDate: today,
+      prevStartDate: shiftDays(start, -7),
+      prevEndDate: shiftDays(start, -1)
+    };
+  }
+  if (period === 'monthly') {
+    const start = `${today.slice(0, 7)}-01`;
+    const [yr, mo] = today.split('-').map(Number);
+    const prevMonthEnd = formatLocalDate(new Date(yr, mo - 1, 0, 12, 0, 0));
+    const prevMonthStart = `${prevMonthEnd.slice(0, 7)}-01`;
+    return {
+      startDate: start,
+      endDate: today,
+      prevStartDate: prevMonthStart,
+      prevEndDate: prevMonthEnd
+    };
+  }
+  if (period === 'last30') {
+    const start = shiftDays(today, -29);
+    return {
+      startDate: start,
+      endDate: today,
+      prevStartDate: shiftDays(start, -30),
+      prevEndDate: shiftDays(start, -1)
+    };
+  }
+  if (period === 'all') {
+    return {
+      startDate: '2000-01-01',
+      endDate: '2099-12-31',
+      prevStartDate: '1999-01-01',
+      prevEndDate: '1999-12-31'
+    };
+  }
+  const y = shiftDays(today, -1);
+  return { startDate: today, endDate: today, prevStartDate: y, prevEndDate: y };
+}
+
+function getSaleWithItems(shopId, saleIdOrReceipt) {
+  let sale = null;
+  if (/^\d+$/.test(String(saleIdOrReceipt))) {
+    sale = plain(db.prepare('SELECT * FROM sales WHERE shop_id = ? AND id = ?').get(Number(shopId), Number(saleIdOrReceipt)));
+  }
+  if (!sale) {
+    sale = plain(db.prepare('SELECT * FROM sales WHERE shop_id = ? AND UPPER(receipt_no) = UPPER(?)').get(Number(shopId), String(saleIdOrReceipt)));
+  }
+  if (!sale) return null;
+  const items = plainAll(db.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC').all(sale.id));
+  return { ...sale, items };
+}
+
+function buildShopBackupObject(shopId) {
+  const sid = Number(shopId);
+  const sales = plainAll(db.prepare('SELECT * FROM sales WHERE shop_id = ? ORDER BY id ASC').all(sid));
+  const saleIds = sales.map((s) => s.id);
+  let saleItems = [];
+  if (saleIds.length > 0) {
+    const ph = saleIds.map(() => '?').join(',');
+    saleItems = plainAll(db.prepare(`SELECT * FROM sale_items WHERE sale_id IN (${ph}) ORDER BY id ASC`).all(...saleIds));
+  }
+
+  return {
+    exported_at: formatLocalDateTime(),
+    app: 'LandaPro POS & Auto-Audit OS v3',
+    shop_id: sid,
+    settings: getSettings(sid),
+    categories: getCategories(sid),
+    lots: plainAll(db.prepare('SELECT * FROM lots WHERE shop_id = ? ORDER BY id ASC').all(sid)),
+    items: plainAll(db.prepare('SELECT * FROM items WHERE shop_id = ? ORDER BY id ASC').all(sid)),
+    customers: plainAll(db.prepare('SELECT * FROM customers WHERE shop_id = ? ORDER BY id ASC').all(sid)),
+    sales,
+    sale_items: saleItems,
+    expenses: plainAll(db.prepare('SELECT * FROM expenses WHERE shop_id = ? ORDER BY id ASC').all(sid)),
+    khata_transactions: plainAll(db.prepare('SELECT * FROM khata_transactions WHERE shop_id = ? ORDER BY id ASC').all(sid)),
+    day_closures: plainAll(db.prepare('SELECT * FROM day_closures WHERE shop_id = ? ORDER BY id ASC').all(sid)),
+    audit_logs: plainAll(db.prepare('SELECT * FROM audit_logs WHERE shop_id = ? ORDER BY id DESC LIMIT 500').all(sid)),
+    media_files: plainAll(db.prepare('SELECT * FROM media_files WHERE shop_id = ?').all(sid))
+  };
+}
+
+function performAutoDailyBackup(shopId) {
+  try {
+    const today = formatLocalDate();
+    const targetFile = path.join(BACKUPS_DIR, `auto_backup_shop${shopId}_${today}.json`);
+    if (fs.existsSync(targetFile)) return;
+    const snapshot = buildShopBackupObject(shopId);
+    fs.writeFileSync(targetFile, JSON.stringify(snapshot, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Auto backup warning:', err.message);
+  }
+}
+
+function serveStaticFile(res, filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  fs.readFile(filePath, (err, content) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Cache-Control': 'no-cache'
+    });
+    res.end(content);
+  });
+}
+
+function requireOwnerOrManager(auth, res) {
+  if (!['OWNER', 'MANAGER'].includes(auth.user.role)) {
+    sendJson(res, 403, { ok: false, error: 'Restricted to Shop Owner or Manager account' });
+    return false;
+  }
+  return true;
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = decodeURIComponent(parsedUrl.pathname);
+    const method = req.method.toUpperCase();
+
+    // 0. Public Render Cloud Healthcheck
+    if (method === 'GET' && pathname === '/api/health') {
+      return sendJson(res, 200, {
+        ok: true,
+        status: 'healthy',
+        app: 'LandaPro POS & Auto-Audit OS v3',
+        node: process.version,
+        uptime_sec: Math.round(process.uptime()),
+        has_registered_shops: hasAnyRegisteredUsers()
+      });
+    }
+
+    // 1. Public Auth Status, Register, Login, Recover & Logout Endpoints
+    const token = extractSessionToken(req);
+    const auth = getSessionAuth(token);
+
+    if (method === 'GET' && pathname === '/api/auth/status') {
+      return sendJson(res, 200, {
+        ok: true,
+        authenticated: Boolean(auth),
+        has_registered_shops: hasAnyRegisteredUsers(),
+        user: auth?.user || null,
+        shop: auth?.shop || null
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/register') {
+      const body = await readJsonBody(req);
+      try {
+        const result = registerShopAndOwner(body);
+        return sendJson(
+          res,
+          201,
+          { ok: true, user: result.user, shop: result.shop },
+          { 'Set-Cookie': buildSessionCookieHeader(result.session.token) }
+        );
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readJsonBody(req);
+      try {
+        const result = authenticateUser(body.login_id, body.password);
+        return sendJson(
+          res,
+          200,
+          { ok: true, user: result.user, shop: result.shop },
+          { 'Set-Cookie': buildSessionCookieHeader(result.session.token) }
+        );
+      } catch (err) {
+        return sendJson(res, 401, { ok: false, error: err.message });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/recover') {
+      const body = await readJsonBody(req);
+      try {
+        resetPasswordWithRecoveryPin(body.login_id, body.recovery_pin, body.new_password);
+        return sendJson(res, 200, { ok: true, message: 'Password reset successful! You can now sign in.' });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      if (token) destroySession(token);
+      return sendJson(
+        res,
+        200,
+        { ok: true },
+        { 'Set-Cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+      );
+    }
+
+    // Serve Public Frontend Shell Assets (supports both ./public/ and root flat layout safely)
+    const ALLOWED_FRONTEND_ASSETS = new Set(['index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js', 'favicon.ico']);
+    if (method === 'GET' && !pathname.startsWith('/api/') && !pathname.startsWith('/uploads/')) {
+      const cleanRel = pathname === '/' ? 'index.html' : path.basename(pathname);
+      const targetAsset = ALLOWED_FRONTEND_ASSETS.has(cleanRel) ? cleanRel : 'index.html';
+      const inPublic = path.join(PUBLIC_DIR, targetAsset);
+      const inRoot = path.join(__dirname, targetAsset);
+      if (fs.existsSync(inPublic) && fs.statSync(inPublic).isFile()) {
+        return serveStaticFile(res, inPublic);
+      }
+      if (fs.existsSync(inRoot) && fs.statSync(inRoot).isFile()) {
+        return serveStaticFile(res, inRoot);
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Frontend asset not found');
+      return;
+    }
+
+    // --- ALL ROUTES BELOW REQUIRE AUTHENTICATED SESSION ---
+    if (!auth) {
+      return sendJson(res, 401, { ok: false, error: 'Please register or sign in to access your shop POS.' });
+    }
+
+    const shopId = Number(auth.shopId);
+    const actorName = auth.user.full_name;
+
+    // Uploaded Media (Authenticated)
+    if (method === 'GET' && pathname.startsWith('/uploads/')) {
+      const safeName = path.basename(pathname);
+      const fullPath = path.join(UPLOADS_DIR, safeName);
+      if (fs.existsSync(fullPath)) {
+        return serveStaticFile(res, fullPath);
+      }
+      const mediaRow = plain(db.prepare('SELECT * FROM media_files WHERE filename = ?').get(safeName));
+      if (mediaRow && mediaRow.data_b64) {
+        const buf = Buffer.from(mediaRow.data_b64, 'base64');
+        try { fs.writeFileSync(fullPath, buf); } catch {}
+        res.writeHead(200, { 'Content-Type': mediaRow.mime_type || 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+        res.end(buf);
+        return;
+      }
+      return serveStaticFile(res, fullPath);
+    }
+
+    // SSE Live Stream (Scoped to shopId)
+    if (method === 'GET' && pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      });
+      res.write(`event: connected\ndata: {"ts":"${formatLocalDateTime()}","shopId":${shopId}}\n\n`);
+      sseClients.set(res, shopId);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    // Change Own Password
+    if (method === 'POST' && pathname === '/api/auth/change-password') {
+      const body = await readJsonBody(req);
+      const row = plain(db.prepare('SELECT * FROM users WHERE id = ?').get(auth.user.id));
+      if (!row || !verifySecret(String(body.current_password || ''), row.password_salt, row.password_hash)) {
+        return sendJson(res, 400, { ok: false, error: 'Current password is incorrect' });
+      }
+      if (String(body.new_password || '').length < 6) {
+        return sendJson(res, 400, { ok: false, error: 'New password must be at least 6 characters' });
+      }
+      const { salt, hash } = hashSecret(String(body.new_password));
+      db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, auth.user.id);
+      logAudit(shopId, 'PASSWORD_CHANGE', 'INFO', actorName, auth.user.login_id, 'Account password updated', {});
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // Staff & Team Accounts Management (Owner Only)
+    if (pathname === '/api/staff') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      if (method === 'GET') {
+        return sendJson(res, 200, { ok: true, staff: listShopStaff(shopId) });
+      }
+      if (method === 'POST') {
+        if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can create staff logins' });
+        const body = await readJsonBody(req);
+        try {
+          const member = createStaffMember(shopId, body, actorName);
+          return sendJson(res, 201, { ok: true, member, staff: listShopStaff(shopId) });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+      }
+    }
+
+    const staffIdMatch = pathname.match(/^\/api\/staff\/(\d+)$/);
+    if (staffIdMatch && method === 'PUT') {
+      if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can modify staff accounts' });
+      const body = await readJsonBody(req);
+      try {
+        const updated = updateStaffMember(shopId, Number(staffIdMatch[1]), body, actorName);
+        return sendJson(res, 200, { ok: true, member: updated, staff: listShopStaff(shopId) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    // 1. Bootstrap Authenticated Shop State
+    if (method === 'GET' && pathname === '/api/bootstrap') {
+      const today = formatLocalDate();
+      const settings = getSettings(shopId);
+      const categories = getCategories(shopId);
+      const items = plainAll(db.prepare(`
+        SELECT i.*, l.code AS lot_code, l.name AS lot_name
+        FROM items i
+        LEFT JOIN lots l ON l.id = i.lot_id
+        WHERE i.shop_id = ? AND i.status != 'archived'
+        ORDER BY CASE WHEN i.status = 'available' THEN 0 ELSE 1 END, i.id DESC
+      `).all(shopId));
+      const lots = plainAll(db.prepare('SELECT * FROM lots WHERE shop_id = ? ORDER BY id DESC').all(shopId));
+      const customers = plainAll(db.prepare('SELECT * FROM customers WHERE shop_id = ? ORDER BY credit_balance DESC, name ASC').all(shopId));
+      const recentSales = plainAll(db.prepare('SELECT * FROM sales WHERE shop_id = ? ORDER BY id DESC LIMIT 45').all(shopId));
+      const expenses = plainAll(db.prepare('SELECT * FROM expenses WHERE shop_id = ? ORDER BY expense_date DESC, id DESC LIMIT 50').all(shopId));
+      const staff = auth.user.role === 'CASHIER' ? [] : listShopStaff(shopId);
+      const todayAudit = computeAuditReport(shopId, today, today);
+
+      return sendJson(res, 200, {
+        ok: true,
+        today,
+        user: auth.user,
+        shop: auth.shop,
+        lanUrls: getLanUrls(PORT),
+        settings,
+        categories,
+        items,
+        lots,
+        customers,
+        recentSales,
+        expenses,
+        staff,
+        todayAudit
+      });
+    }
+
+    // 1B. Categories & Custom Category Studio API
+    if (pathname === '/api/categories') {
+      if (method === 'GET') {
+        return sendJson(res, 200, { ok: true, categories: getCategories(shopId) });
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(req);
+        try {
+          const created = addCustomCategory(shopId, body, actorName);
+          broadcastEvent(shopId, 'categories_updated', { category: created });
+          return sendJson(res, 201, { ok: true, category: created, categories: getCategories(shopId) });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+      }
+    }
+
+    const catDelMatch = pathname.match(/^\/api\/categories\/(\d+)$/);
+    if (method === 'DELETE' && catDelMatch) {
+      try {
+        deleteCategory(shopId, Number(catDelMatch[1]), actorName);
+        broadcastEvent(shopId, 'categories_updated', {});
+        return sendJson(res, 200, { ok: true, categories: getCategories(shopId) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    // 2. Snap & Price Item Upload
+    if (method === 'POST' && pathname === '/api/items') {
+      const body = await readJsonBody(req);
+      const rawList = Array.isArray(body.items) ? body.items : [body];
+      if (rawList.length === 0) return sendJson(res, 400, { ok: false, error: 'No items provided' });
+
+      const settings = getSettings(shopId);
+      const defaultCostRatio = Math.min(0.95, Math.max(0.05, Number(settings.default_cost_ratio || 0.42)));
+
+      const createdItems = [];
+      db.exec('BEGIN');
+      try {
+        const insertStmt = db.prepare(`
+          INSERT INTO items (
+            shop_id, sku, title, category, grade, size_label, color_hex, color_name, image_url,
+            asking_price, original_asking_price, cost_price, cost_source, lot_id,
+            qty_total, qty_available, qty_sold, status, rack_location, notes, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'available', ?, ?, ?)
+        `);
+
+        for (const entry of rawList) {
+          const askingPrice = Math.max(0, Number(entry.asking_price ?? entry.price ?? 0));
+          if (!askingPrice && askingPrice !== 0) continue;
+
+          const sku = (entry.sku && String(entry.sku).trim()) ? String(entry.sku).trim().toUpperCase() : generateNextSku(shopId);
+          const category = (entry.category && String(entry.category).trim()) || 'Mixed Container Surplus';
+          addCustomCategory(shopId, { name: category }, 'Auto');
+
+          const grade = (entry.grade && String(entry.grade).trim()) || 'Grade A';
+          const colorName = (entry.color_name && String(entry.color_name).trim()) || 'Assorted';
+          const colorHex = (entry.color_hex && String(entry.color_hex).trim()) || '#475569';
+          const lotId = entry.lot_id ? Number(entry.lot_id) : null;
+
+          let costPrice = 0;
+          let costSource = 'margin_auto';
+          if (entry.cost_price !== undefined && entry.cost_price !== '' && entry.cost_price !== null && Number(entry.cost_price) >= 0) {
+            costPrice = Number(entry.cost_price);
+            costSource = 'manual';
+          } else if (lotId) {
+            const lotRow = plain(db.prepare('SELECT avg_unit_cost FROM lots WHERE id = ? AND shop_id = ?').get(lotId, shopId));
+            if (lotRow && Number(lotRow.avg_unit_cost) > 0) {
+              costPrice = Math.round(Number(lotRow.avg_unit_cost) * 100) / 100;
+              costSource = 'lot_auto';
+            } else {
+              costPrice = Math.round(askingPrice * defaultCostRatio);
+            }
+          } else {
+            costPrice = Math.round(askingPrice * defaultCostRatio);
+          }
+
+          const imageUrl = saveBase64Image(shopId, entry.image_data || entry.image_url || '', 'landa');
+          const autoTitle = (entry.title && String(entry.title).trim())
+            ? String(entry.title).trim()
+            : `${colorName !== 'Assorted' ? colorName + ' ' : ''}${category} (${sku})`;
+
+          const qty = Math.max(1, parseInt(entry.qty || 1, 10) || 1);
+          const nowTs = formatLocalDateTime();
+
+          const r = insertStmt.run(
+            shopId,
+            sku,
+            autoTitle,
+            category,
+            grade,
+            entry.size_label || 'Free',
+            colorHex,
+            colorName,
+            imageUrl,
+            askingPrice,
+            askingPrice,
+            costPrice,
+            costSource,
+            lotId,
+            qty,
+            qty,
+            entry.rack_location || '',
+            entry.notes || '',
+            nowTs
+          );
+
+          const inserted = plain(db.prepare(`
+            SELECT i.*, l.code AS lot_code, l.name AS lot_name
+            FROM items i LEFT JOIN lots l ON l.id = i.lot_id
+            WHERE i.id = ?
+          `).get(Number(r.lastInsertRowid)));
+          createdItems.push(inserted);
+        }
+
+        logAudit(
+          shopId,
+          createdItems.length > 1 ? 'BULK_UPLOAD' : 'ITEM_UPLOAD',
+          'INFO',
+          actorName,
+          createdItems.map((i) => i.sku).join(','),
+          `Uploaded ${createdItems.length} item(s) via Snap & Price`,
+          { count: createdItems.length }
+        );
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+
+      broadcastEvent(shopId, 'inventory_updated', { action: 'upload', items: createdItems });
+      return sendJson(res, 201, { ok: true, items: createdItems });
+    }
+
+    // 3. Smart Auto-Markdown
+    if (method === 'POST' && pathname === '/api/items/markdown') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const body = await readJsonBody(req);
+      const pct = Math.min(80, Math.max(5, Number(body.discount_pct || 20)));
+      const itemIds = Array.isArray(body.item_ids) ? body.item_ids.map(Number) : [];
+      const minAgeDays = Number(body.min_age_days || 14);
+
+      let targets = [];
+      if (itemIds.length > 0) {
+        const placeholders = itemIds.map(() => '?').join(',');
+        targets = plainAll(db.prepare(`SELECT * FROM items WHERE shop_id = ? AND status = 'available' AND id IN (${placeholders})`).all(shopId, ...itemIds));
+      } else {
+        const cutoffDate = shiftDays(formatLocalDate(), -minAgeDays);
+        targets = plainAll(db.prepare(`SELECT * FROM items WHERE shop_id = ? AND status = 'available' AND substr(created_at, 1, 10) <= ?`).all(shopId, cutoffDate));
+      }
+
+      if (targets.length === 0) {
+        return sendJson(res, 200, { ok: true, updatedCount: 0, message: 'No matching items required markdown' });
+      }
+
+      db.exec('BEGIN');
+      try {
+        const upd = db.prepare(`UPDATE items SET asking_price = ?, grade = CASE WHEN ? >= 25 THEN 'Clearance' ELSE grade END WHERE id = ? AND shop_id = ?`);
+        for (const it of targets) {
+          const newPrice = Math.max(10, Math.round((Number(it.asking_price) * (1 - pct / 100)) / 10) * 10);
+          upd.run(newPrice, pct, it.id, shopId);
+        }
+        logAudit(shopId, 'PRICE_MARKDOWN', 'WARN', actorName, `${targets.length} items`, `Applied -${pct}% clearance markdown to ${targets.length} stock item(s)`, { pct });
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+
+      broadcastEvent(shopId, 'inventory_updated', { action: 'markdown', count: targets.length });
+      return sendJson(res, 200, { ok: true, updatedCount: targets.length });
+    }
+
+    // 4. Edit or Delete single item
+    const itemMatch = pathname.match(/^\/api\/items\/(\d+)$/);
+    if (itemMatch) {
+      const itemId = Number(itemMatch[1]);
+      const existing = plain(db.prepare('SELECT * FROM items WHERE id = ? AND shop_id = ?').get(itemId, shopId));
+      if (!existing) return sendJson(res, 404, { ok: false, error: 'Item not found' });
+
+      if (method === 'PUT') {
+        const body = await readJsonBody(req);
+        const newPrice = body.asking_price !== undefined ? Number(body.asking_price) : existing.asking_price;
+        const newCost = body.cost_price !== undefined ? Number(body.cost_price) : existing.cost_price;
+        const newQtyAvail = body.qty_available !== undefined ? Math.max(0, parseInt(body.qty_available, 10)) : existing.qty_available;
+        const newImg = body.image_data ? saveBase64Image(shopId, body.image_data, 'landa') : existing.image_url;
+        const newStatus = newQtyAvail > 0 ? 'available' : 'sold';
+        const nextCat = body.category ?? existing.category;
+        if (nextCat) addCustomCategory(shopId, { name: nextCat }, actorName);
+
+        db.prepare(`
+          UPDATE items
+          SET title = ?, category = ?, grade = ?, size_label = ?, asking_price = ?, cost_price = ?,
+              qty_available = ?, qty_total = MAX(qty_total, ? + qty_sold), status = ?, rack_location = ?, notes = ?, image_url = ?
+          WHERE id = ? AND shop_id = ?
+        `).run(
+          body.title ?? existing.title,
+          nextCat,
+          body.grade ?? existing.grade,
+          body.size_label ?? existing.size_label,
+          newPrice,
+          newCost,
+          newQtyAvail,
+          newQtyAvail,
+          newStatus,
+          body.rack_location ?? existing.rack_location,
+          body.notes ?? existing.notes,
+          newImg,
+          itemId,
+          shopId
+        );
+
+        if (newPrice !== existing.asking_price) {
+          logAudit(shopId, 'ITEM_PRICE_EDIT', 'WARN', actorName, existing.sku, `Price edited for ${existing.sku}: ${existing.asking_price} -> ${newPrice}`, { oldPrice: existing.asking_price, newPrice });
+        }
+
+        const updated = plain(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+        broadcastEvent(shopId, 'inventory_updated', { action: 'edit', item: updated });
+        return sendJson(res, 200, { ok: true, item: updated });
+      }
+
+      if (method === 'DELETE') {
+        if (!requireOwnerOrManager(auth, res)) return;
+        db.prepare(`UPDATE items SET status = 'archived', qty_available = 0 WHERE id = ? AND shop_id = ?`).run(itemId, shopId);
+        logAudit(shopId, 'ITEM_ARCHIVE', 'WARN', actorName, existing.sku, `Archived item ${existing.sku} (${existing.title})`, existing);
+        broadcastEvent(shopId, 'inventory_updated', { action: 'delete', id: itemId });
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+
+    // 5. Lots / Bales ("Gath") Management & Supplier Payable Settlement
+    if (pathname === '/api/lots') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      if (method === 'GET') {
+        const today = formatLocalDate();
+        const audit = computeAuditReport(shopId, today, today);
+        return sendJson(res, 200, { ok: true, lots: audit.lots_roi_audit });
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(req);
+        const code = (body.code && String(body.code).trim()) || generateNextLotCode(shopId);
+        const purchaseCost = Math.max(0, Number(body.purchase_cost || 0));
+        const transportCost = Math.max(0, Number(body.transport_cost || 0));
+        const totalCost = purchaseCost + transportCost;
+        const amountPaid = body.amount_paid !== undefined && body.amount_paid !== ''
+          ? Math.max(0, Math.min(totalCost, Number(body.amount_paid)))
+          : totalCost;
+        const balanceDue = Math.max(0, totalCost - amountPaid);
+        const expectedPieces = Math.max(1, parseInt(body.expected_pieces || 1, 10));
+        const avgUnitCost = Math.round((totalCost / expectedPieces) * 100) / 100;
+        const purchasedAt = body.purchased_at || formatLocalDate();
+        const lotCat = body.category || 'Mixed Container Surplus';
+        addCustomCategory(shopId, { name: lotCat }, actorName);
+
+        const r = db.prepare(`
+          INSERT INTO lots (shop_id, code, name, supplier_name, category, purchase_cost, transport_cost, total_cost, amount_paid, balance_due, expected_pieces, avg_unit_cost, purchased_at, notes, status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+        `).run(
+          shopId,
+          code,
+          body.name || `${code} Mixed Bale`,
+          body.supplier_name || '',
+          lotCat,
+          purchaseCost,
+          transportCost,
+          totalCost,
+          amountPaid,
+          balanceDue,
+          expectedPieces,
+          avgUnitCost,
+          purchasedAt,
+          body.notes || '',
+          formatLocalDateTime()
+        );
+
+        const lot = plain(db.prepare('SELECT * FROM lots WHERE id = ?').get(Number(r.lastInsertRowid)));
+        logAudit(shopId, 'LOT_ADD', 'INFO', actorName, lot.code, `Added Bale ${lot.code} (${lot.name}) • Cost: ${totalCost}, Paid: ${amountPaid}, Supplier Due: ${balanceDue}`, lot);
+        broadcastEvent(shopId, 'lots_updated', { lot });
+        return sendJson(res, 201, { ok: true, lot });
+      }
+    }
+
+    const lotPayMatch = pathname.match(/^\/api\/lots\/(\d+)\/pay$/);
+    if (method === 'POST' && lotPayMatch) {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const lotId = Number(lotPayMatch[1]);
+      const lot = plain(db.prepare('SELECT * FROM lots WHERE id = ? AND shop_id = ?').get(lotId, shopId));
+      if (!lot) return sendJson(res, 404, { ok: false, error: 'Bale not found' });
+
+      const body = await readJsonBody(req);
+      const payAmt = Math.max(0, Math.min(Number(lot.balance_due || 0), Number(body.amount || 0)));
+      if (payAmt <= 0) return sendJson(res, 400, { ok: false, error: 'Payment amount must be > 0' });
+
+      db.prepare(`
+        UPDATE lots SET amount_paid = amount_paid + ?, balance_due = MAX(0, balance_due - ?) WHERE id = ? AND shop_id = ?
+      `).run(payAmt, payAmt, lotId, shopId);
+
+      logAudit(shopId, 'SUPPLIER_PAY', 'INFO', actorName, lot.code, `Paid ${payAmt} to wholesale supplier (${lot.supplier_name || lot.code})`, { lotId, payAmt });
+      broadcastEvent(shopId, 'lots_updated', {});
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // 6. POS Checkout & Instant Thermal Slip Creation
+    if (method === 'POST' && pathname === '/api/sales') {
+      const body = await readJsonBody(req);
+      const cartItems = Array.isArray(body.items) ? body.items : [];
+      if (cartItems.length === 0) {
+        return sendJson(res, 400, { ok: false, error: 'Cart is empty' });
+      }
+
+      const settings = getSettings(shopId);
+      const defaultCostRatio = Math.min(0.95, Math.max(0.05, Number(settings.default_cost_ratio || 0.42)));
+      const maxDiscWarnPct = Number(settings.max_discount_warn_pct || 20);
+      const nowObj = new Date();
+      const nowTs = formatLocalDateTime(nowObj);
+      const receiptNo = generateNextReceiptNo(shopId, nowObj);
+
+      let createdSaleId = null;
+
+      db.exec('BEGIN');
+      try {
+        let totalUnits = 0;
+        let askingSubtotal = 0;
+        let lineSoldSubtotal = 0;
+        let totalCost = 0;
+        const preparedLines = [];
+
+        for (const c of cartItems) {
+          const qty = Math.max(1, parseInt(c.qty || 1, 10));
+          let itemRecord = null;
+
+          if (c.item_id) {
+            itemRecord = plain(db.prepare('SELECT * FROM items WHERE id = ? AND shop_id = ?').get(Number(c.item_id), shopId));
+            if (!itemRecord) throw new Error(`Item #${c.item_id} not found`);
+            if (Number(itemRecord.qty_available) < qty) {
+              throw new Error(`Item ${itemRecord.sku} (${itemRecord.title}) only has ${itemRecord.qty_available} left in stock`);
+            }
+          } else {
+            const quickSku = generateNextSku(shopId);
+            const quickAsk = Math.max(0, Number(c.asking_price ?? c.sold_price ?? 0));
+            const quickCost = c.cost_price !== undefined && c.cost_price !== '' ? Number(c.cost_price) : Math.round(quickAsk * defaultCostRatio);
+            const quickImg = saveBase64Image(shopId, c.image_data || '', 'quick');
+            const quickCat = c.category || 'Mixed Container Surplus';
+            addCustomCategory(shopId, { name: quickCat }, 'Auto');
+            const quickTitle = (c.title && String(c.title).trim()) || `${quickCat} (${quickSku})`;
+
+            const ins = db.prepare(`
+              INSERT INTO items (
+                shop_id, sku, title, category, grade, size_label, color_hex, color_name, image_url,
+                asking_price, original_asking_price, cost_price, cost_source, lot_id,
+                qty_total, qty_available, qty_sold, status, rack_location, notes, created_at, sold_at
+              ) VALUES (?, ?, ?, ?, 'Grade A', 'Free', '#0284c7', 'Quick', ?, ?, ?, ?, 'margin_auto', NULL, ?, ?, 0, 'available', 'Counter', 'Quick counter sale', ?, NULL)
+            `).run(shopId, quickSku, quickTitle, quickCat, quickImg, quickAsk, quickAsk, quickCost, qty, qty, nowTs);
+            itemRecord = plain(db.prepare('SELECT * FROM items WHERE id = ?').get(Number(ins.lastInsertRowid)));
+          }
+
+          const unitAsk = Number(c.asking_price ?? itemRecord.asking_price ?? 0);
+          const unitSold = Math.max(0, Number(c.sold_price ?? unitAsk));
+          const unitDisc = Math.max(0, unitAsk - unitSold);
+          const unitCost = Number(itemRecord.cost_price || 0);
+          const lineTotal = unitSold * qty;
+          const lineCost = unitCost * qty;
+
+          totalUnits += qty;
+          askingSubtotal += unitAsk * qty;
+          lineSoldSubtotal += lineTotal;
+          totalCost += lineCost;
+
+          const rem = Number(itemRecord.qty_available) - qty;
+          db.prepare(`
+            UPDATE items
+            SET qty_available = ?, qty_sold = qty_sold + ?, status = ?, sold_at = CASE WHEN ? = 0 THEN ? ELSE sold_at END
+            WHERE id = ? AND shop_id = ?
+          `).run(rem, qty, rem <= 0 ? 'sold' : 'available', rem, nowTs, itemRecord.id, shopId);
+
+          preparedLines.push({
+            item_id: itemRecord.id,
+            sku: itemRecord.sku,
+            title: itemRecord.title,
+            category: itemRecord.category,
+            image_url: itemRecord.image_url,
+            qty,
+            asking_price: unitAsk,
+            sold_price: unitSold,
+            discount_amount: unitDisc,
+            cost_price: unitCost,
+            line_total: lineTotal,
+            line_cost: lineCost,
+            line_profit: lineTotal - lineCost
+          });
+        }
+
+        const itemDiscountTotal = Math.max(0, askingSubtotal - lineSoldSubtotal);
+        const billDiscount = Math.max(0, Math.min(lineSoldSubtotal, Number(body.bill_discount || 0)));
+        const totalDiscount = itemDiscountTotal + billDiscount;
+        const taxPct = Math.max(0, Number(body.tax_pct ?? settings.tax_rate_pct ?? 0));
+        const afterDisc = Math.max(0, lineSoldSubtotal - billDiscount);
+        const taxAmount = Math.round((afterDisc * taxPct) / 100);
+        const grandTotal = afterDisc + taxAmount;
+        const grossProfit = afterDisc - totalCost;
+
+        if (billDiscount > 0 && lineSoldSubtotal > 0) {
+          for (const ln of preparedLines) {
+            const share = Math.round((ln.line_total / lineSoldSubtotal) * billDiscount * 100) / 100;
+            ln.line_total = Math.max(0, ln.line_total - share);
+            ln.line_profit = ln.line_total - ln.line_cost;
+            ln.discount_amount += Math.round((share / ln.qty) * 100) / 100;
+          }
+        }
+
+        const payMethod = String(body.payment_method || 'CASH').toUpperCase();
+        let cashPaid = 0;
+        let digitalPaid = 0;
+        let digitalChannel = body.digital_channel || '';
+        let udhaarAmount = 0;
+        let cashTendered = Number(body.cash_tendered || 0);
+        let changeReturned = 0;
+
+        if (payMethod === 'CASH') {
+          cashPaid = grandTotal;
+          if (cashTendered < grandTotal) cashTendered = grandTotal;
+          changeReturned = Math.max(0, cashTendered - grandTotal);
+        } else if (['EASYPAISA', 'JAZZCASH', 'BANK'].includes(payMethod)) {
+          digitalPaid = grandTotal;
+          digitalChannel = payMethod;
+          cashTendered = 0;
+        } else if (payMethod === 'UDHAAR') {
+          cashPaid = Math.max(0, Math.min(grandTotal, Number(body.cash_paid || 0)));
+          digitalPaid = Math.max(0, Math.min(grandTotal - cashPaid, Number(body.digital_paid || 0)));
+          udhaarAmount = Math.max(0, grandTotal - cashPaid - digitalPaid);
+          cashTendered = cashPaid;
+        } else if (payMethod === 'SPLIT') {
+          cashPaid = Math.max(0, Number(body.cash_paid || 0));
+          digitalPaid = Math.max(0, Number(body.digital_paid || 0));
+          udhaarAmount = Math.max(0, grandTotal - cashPaid - digitalPaid);
+          if (!digitalChannel && digitalPaid > 0) digitalChannel = 'EASYPAISA';
+          cashTendered = cashPaid;
+        } else {
+          cashPaid = grandTotal;
+          cashTendered = grandTotal;
+        }
+
+        let customerId = body.customer_id ? Number(body.customer_id) : null;
+        let customerName = (body.customer_name && String(body.customer_name).trim()) || 'Walk-in Customer';
+        let customerPhone = (body.customer_phone && String(body.customer_phone).trim()) || '';
+
+        if (!customerId && (udhaarAmount > 0 || (customerName !== 'Walk-in Customer' && customerPhone))) {
+          const existingCust = customerPhone
+            ? plain(db.prepare('SELECT * FROM customers WHERE shop_id = ? AND phone = ?').get(shopId, customerPhone))
+            : null;
+          if (existingCust) {
+            customerId = existingCust.id;
+            customerName = existingCust.name;
+          } else {
+            const cIns = db.prepare(`
+              INSERT INTO customers (shop_id, name, phone, notes, total_spent, credit_balance, visits_count, created_at, updated_at)
+              VALUES (?, ?, ?, 'Auto-added from POS counter', 0, 0, 0, ?, ?)
+            `).run(shopId, customerName === 'Walk-in Customer' ? 'Khata Customer' : customerName, customerPhone, nowTs, nowTs);
+            customerId = Number(cIns.lastInsertRowid);
+            if (customerName === 'Walk-in Customer') customerName = 'Khata Customer';
+          }
+        }
+
+        if (customerId) {
+          const cRow = plain(db.prepare('SELECT * FROM customers WHERE id = ? AND shop_id = ?').get(customerId, shopId));
+          if (cRow) {
+            customerName = cRow.name;
+            customerPhone = customerPhone || cRow.phone;
+            db.prepare(`
+              UPDATE customers
+              SET total_spent = total_spent + ?, credit_balance = credit_balance + ?, visits_count = visits_count + 1, updated_at = ?
+              WHERE id = ? AND shop_id = ?
+            `).run(grandTotal, udhaarAmount, nowTs, customerId, shopId);
+          }
+        }
+
+        const cashierName = actorName;
+
+        const saleRes = db.prepare(`
+          INSERT INTO sales (
+            shop_id, receipt_no, customer_id, customer_name, customer_phone, cashier_name, user_id,
+            items_count, asking_subtotal, item_discount_total, bill_discount, total_discount,
+            tax_amount, grand_total, total_cost, gross_profit,
+            payment_method, cash_paid, digital_paid, digital_channel, digital_ref, udhaar_amount,
+            cash_tendered, change_returned, status, notes, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?)
+        `).run(
+          shopId,
+          receiptNo,
+          customerId,
+          customerName,
+          customerPhone,
+          cashierName,
+          auth.user.id,
+          totalUnits,
+          askingSubtotal,
+          itemDiscountTotal,
+          billDiscount,
+          totalDiscount,
+          taxAmount,
+          grandTotal,
+          totalCost,
+          grossProfit,
+          payMethod,
+          cashPaid,
+          digitalPaid,
+          digitalChannel,
+          body.digital_ref || '',
+          udhaarAmount,
+          cashTendered,
+          changeReturned,
+          body.notes || '',
+          nowTs
+        );
+
+        createdSaleId = Number(saleRes.lastInsertRowid);
+
+        const insLine = db.prepare(`
+          INSERT INTO sale_items (
+            sale_id, item_id, sku, title, category, image_url, qty, qty_returned,
+            asking_price, sold_price, discount_amount, cost_price, line_total, line_cost, line_profit
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        for (const ln of preparedLines) {
+          insLine.run(
+            createdSaleId,
+            ln.item_id,
+            ln.sku,
+            ln.title,
+            ln.category,
+            ln.image_url,
+            ln.qty,
+            ln.asking_price,
+            ln.sold_price,
+            ln.discount_amount,
+            ln.cost_price,
+            ln.line_total,
+            ln.line_cost,
+            ln.line_profit
+          );
+        }
+
+        if (udhaarAmount > 0 && customerId) {
+          db.prepare(`
+            INSERT INTO khata_transactions (shop_id, customer_id, sale_id, type, amount, payment_method, notes, created_at)
+            VALUES (?, ?, ?, 'CREDIT_SALE', ?, 'UDHAAR', ?, ?)
+          `).run(shopId, customerId, createdSaleId, udhaarAmount, `Udhaar on Receipt ${receiptNo}`, nowTs);
+        }
+
+        const discPct = askingSubtotal > 0 ? Math.round((totalDiscount / askingSubtotal) * 1000) / 10 : 0;
+        const severity = discPct > maxDiscWarnPct || grossProfit < 0 ? 'WARN' : 'INFO';
+        logAudit(
+          shopId,
+          discPct > maxDiscWarnPct ? 'HIGH_DISCOUNT' : 'SALE_NEW',
+          severity,
+          cashierName,
+          receiptNo,
+          `Sale ${receiptNo}: ${settings.currency} ${grandTotal} (${totalUnits} pcs, Discount: ${totalDiscount} [${discPct}%], Profit: ${grossProfit})`,
+          { receiptNo, grandTotal, totalDiscount, discPct, grossProfit, payMethod }
+        );
+
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+
+      performAutoDailyBackup(shopId);
+      const fullSale = getSaleWithItems(shopId, createdSaleId);
+      broadcastEvent(shopId, 'sale_completed', { sale: fullSale });
+      return sendJson(res, 201, { ok: true, sale: fullSale, settings: getSettings(shopId) });
+    }
+
+    // 7. Sales List & Single Receipt Lookup
+    if (method === 'GET' && pathname === '/api/sales') {
+      const q = (parsedUrl.searchParams.get('q') || '').trim();
+      const limit = Math.min(200, Math.max(10, parseInt(parsedUrl.searchParams.get('limit') || '60', 10)));
+      let rows;
+      if (q) {
+        rows = plainAll(db.prepare(`
+          SELECT * FROM sales
+          WHERE shop_id = ? AND (receipt_no LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ?)
+          ORDER BY id DESC LIMIT ?
+        `).all(shopId, `%${q}%`, `%${q}%`, `%${q}%`, limit));
+      } else {
+        rows = plainAll(db.prepare('SELECT * FROM sales WHERE shop_id = ? ORDER BY id DESC LIMIT ?').all(shopId, limit));
+      }
+      return sendJson(res, 200, { ok: true, sales: rows });
+    }
+
+    const saleDetailMatch = pathname.match(/^\/api\/sales\/([^/]+)$/);
+    if (method === 'GET' && saleDetailMatch) {
+      const sale = getSaleWithItems(shopId, saleDetailMatch[1]);
+      if (!sale) return sendJson(res, 404, { ok: false, error: 'Receipt not found' });
+      return sendJson(res, 200, { ok: true, sale, settings: getSettings(shopId) });
+    }
+
+    // 8A. Partial Line-Item Return & Photo Restock!
+    const lineReturnMatch = pathname.match(/^\/api\/sales\/(\d+)\/return-item$/);
+    if (method === 'POST' && lineReturnMatch) {
+      const saleId = Number(lineReturnMatch[1]);
+      const sale = getSaleWithItems(shopId, saleId);
+      if (!sale) return sendJson(res, 404, { ok: false, error: 'Sale not found' });
+      if (sale.status === 'REFUNDED') return sendJson(res, 400, { ok: false, error: 'Receipt already fully refunded' });
+
+      const body = await readJsonBody(req);
+      const saleItemId = Number(body.sale_item_id);
+      const line = sale.items.find((x) => x.id === saleItemId);
+      if (!line) return sendJson(res, 404, { ok: false, error: 'Line item not found on receipt' });
+
+      const returnableQty = Number(line.qty) - Number(line.qty_returned || 0);
+      const retQty = Math.max(1, Math.min(returnableQty, parseInt(body.return_qty || 1, 10)));
+      if (returnableQty <= 0) return sendJson(res, 400, { ok: false, error: 'This item was already returned' });
+
+      const unitPaid = Number(line.qty) > 0 ? Number(line.line_total) / Number(line.qty) : Number(line.sold_price);
+      const refundAmount = Math.round(unitPaid * retQty * 100) / 100;
+      const costReduced = Number(line.cost_price || 0) * retQty;
+      const askReduced = Number(line.asking_price || 0) * retQty;
+      const discReduced = Math.max(0, askReduced - refundAmount);
+
+      db.exec('BEGIN');
+      try {
+        db.prepare(`
+          UPDATE sale_items
+          SET qty_returned = qty_returned + ?,
+              line_total = MAX(0, line_total - ?),
+              line_cost = MAX(0, line_cost - ?),
+              line_profit = line_total - ? - (line_cost - ?)
+          WHERE id = ?
+        `).run(retQty, refundAmount, costReduced, refundAmount, costReduced, saleItemId);
+
+        if (line.item_id) {
+          db.prepare(`
+            UPDATE items
+            SET qty_available = qty_available + ?, qty_sold = MAX(0, qty_sold - ?), status = 'available', sold_at = NULL
+            WHERE id = ? AND shop_id = ?
+          `).run(retQty, retQty, line.item_id, shopId);
+        }
+
+        const remainingActiveUnits = Number(sale.items_count) - retQty;
+        const nextStatus = remainingActiveUnits <= 0 ? 'REFUNDED' : 'PARTIAL_RETURN';
+
+        db.prepare(`
+          UPDATE sales
+          SET items_count = MAX(0, items_count - ?),
+              asking_subtotal = MAX(0, asking_subtotal - ?),
+              total_discount = MAX(0, total_discount - ?),
+              grand_total = MAX(0, grand_total - ?),
+              total_cost = MAX(0, total_cost - ?),
+              gross_profit = MAX(0, grand_total - ?) - MAX(0, total_cost - ?),
+              cash_paid = CASE WHEN cash_paid >= ? THEN cash_paid - ? ELSE cash_paid END,
+              status = ?
+          WHERE id = ? AND shop_id = ?
+        `).run(
+          retQty, askReduced, discReduced, refundAmount, costReduced,
+          refundAmount, costReduced, refundAmount, refundAmount, nextStatus, saleId, shopId
+        );
+
+        logAudit(shopId, 'ITEM_RETURN', 'WARN', actorName, sale.receipt_no, `Returned ${retQty}x ${line.title} (${line.sku}) on ${sale.receipt_no} • Refund: ${refundAmount}`, { saleId, sku: line.sku, refundAmount });
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+
+      broadcastEvent(shopId, 'sale_refunded', { saleId, receipt_no: sale.receipt_no });
+      return sendJson(res, 200, { ok: true, sale: getSaleWithItems(shopId, saleId) });
+    }
+
+    // 8B. Full Receipt Refund & Restock
+    const refundMatch = pathname.match(/^\/api\/sales\/(\d+)\/refund$/);
+    if (method === 'POST' && refundMatch) {
+      const saleId = Number(refundMatch[1]);
+      const sale = getSaleWithItems(shopId, saleId);
+      if (!sale) return sendJson(res, 404, { ok: false, error: 'Sale not found' });
+      if (sale.status === 'REFUNDED') return sendJson(res, 400, { ok: false, error: 'Receipt already refunded' });
+
+      const body = await readJsonBody(req);
+      const restockItems = body.restock !== false;
+
+      db.exec('BEGIN');
+      try {
+        db.prepare(`UPDATE sales SET status = 'REFUNDED', notes = notes || ' [REFUNDED]' WHERE id = ? AND shop_id = ?`).run(saleId, shopId);
+
+        if (restockItems) {
+          const restockStmt = db.prepare(`
+            UPDATE items
+            SET qty_available = qty_available + ?, qty_sold = MAX(0, qty_sold - ?), status = 'available', sold_at = NULL
+            WHERE id = ? AND shop_id = ?
+          `);
+          for (const ln of sale.items) {
+            const unreturned = Math.max(0, Number(ln.qty) - Number(ln.qty_returned || 0));
+            if (ln.item_id && unreturned > 0) {
+              restockStmt.run(unreturned, unreturned, ln.item_id, shopId);
+            }
+          }
+        }
+
+        if (sale.customer_id && Number(sale.udhaar_amount) > 0) {
+          db.prepare(`
+            UPDATE customers
+            SET credit_balance = MAX(0, credit_balance - ?), total_spent = MAX(0, total_spent - ?), updated_at = ?
+            WHERE id = ? AND shop_id = ?
+          `).run(sale.udhaar_amount, sale.grand_total, formatLocalDateTime(), sale.customer_id, shopId);
+        }
+
+        logAudit(shopId, 'SALE_RETURN', 'ALERT', actorName, sale.receipt_no, `Full refund on Receipt ${sale.receipt_no} (${sale.grand_total})`, { saleId });
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+
+      broadcastEvent(shopId, 'sale_refunded', { saleId, receipt_no: sale.receipt_no });
+      return sendJson(res, 200, { ok: true, sale: getSaleWithItems(shopId, saleId) });
+    }
+
+    // 9. Expenses API
+    if (pathname === '/api/expenses') {
+      if (method === 'GET') {
+        const rows = plainAll(db.prepare('SELECT * FROM expenses WHERE shop_id = ? ORDER BY expense_date DESC, id DESC LIMIT 100').all(shopId));
+        return sendJson(res, 200, { ok: true, expenses: rows });
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(req);
+        const amount = Math.max(0, Number(body.amount || 0));
+        if (amount <= 0) return sendJson(res, 400, { ok: false, error: 'Expense amount must be > 0' });
+        const expDate = body.expense_date || formatLocalDate();
+
+        const r = db.prepare(`
+          INSERT INTO expenses (shop_id, category, title, amount, payment_source, expense_date, notes, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          shopId,
+          body.category || 'Shop Misc',
+          body.title || body.category || 'Shop Expense',
+          amount,
+          (body.payment_source || 'CASH').toUpperCase(),
+          expDate,
+          body.notes || '',
+          formatLocalDateTime()
+        );
+
+        const exp = plain(db.prepare('SELECT * FROM expenses WHERE id = ?').get(Number(r.lastInsertRowid)));
+        logAudit(shopId, 'EXPENSE_ADD', 'INFO', actorName, `EXP-${exp.id}`, `Expense recorded: ${exp.title} (${exp.amount} via ${exp.payment_source})`, exp);
+        broadcastEvent(shopId, 'expenses_updated', { expense: exp });
+        return sendJson(res, 201, { ok: true, expense: exp });
+      }
+    }
+
+    const expDelMatch = pathname.match(/^\/api\/expenses\/(\d+)$/);
+    if (method === 'DELETE' && expDelMatch) {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const id = Number(expDelMatch[1]);
+      const existing = plain(db.prepare('SELECT * FROM expenses WHERE id = ? AND shop_id = ?').get(id, shopId));
+      if (existing) {
+        db.prepare('DELETE FROM expenses WHERE id = ? AND shop_id = ?').run(id, shopId);
+        logAudit(shopId, 'EXPENSE_DELETE', 'WARN', actorName, `EXP-${id}`, `Deleted expense: ${existing.title} (${existing.amount})`, existing);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // 10. Customers & Udhaar / Khata Ledger
+    if (pathname === '/api/customers' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!body.name || !String(body.name).trim()) {
+        return sendJson(res, 400, { ok: false, error: 'Customer name is required' });
+      }
+      const nowTs = formatLocalDateTime();
+      const openingCredit = Math.max(0, Number(body.opening_credit || 0));
+      const r = db.prepare(`
+        INSERT INTO customers (shop_id, name, phone, notes, total_spent, credit_balance, visits_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+      `).run(shopId, String(body.name).trim(), body.phone || '', body.notes || '', openingCredit, nowTs, nowTs);
+      const cid = Number(r.lastInsertRowid);
+      if (openingCredit > 0) {
+        db.prepare(`
+          INSERT INTO khata_transactions (shop_id, customer_id, sale_id, type, amount, payment_method, notes, created_at)
+          VALUES (?, ?, NULL, 'CREDIT_SALE', ?, 'UDHAAR', 'Opening Udhaar balance', ?)
+        `).run(shopId, cid, openingCredit, nowTs);
+      }
+      const customer = plain(db.prepare('SELECT * FROM customers WHERE id = ?').get(cid));
+      return sendJson(res, 201, { ok: true, customer });
+    }
+
+    const custPayMatch = pathname.match(/^\/api\/customers\/(\d+)\/payment$/);
+    if (method === 'POST' && custPayMatch) {
+      const cid = Number(custPayMatch[1]);
+      const cust = plain(db.prepare('SELECT * FROM customers WHERE id = ? AND shop_id = ?').get(cid, shopId));
+      if (!cust) return sendJson(res, 404, { ok: false, error: 'Customer not found' });
+
+      const body = await readJsonBody(req);
+      const amount = Math.max(0, Number(body.amount || 0));
+      if (amount <= 0) return sendJson(res, 400, { ok: false, error: 'Amount must be > 0' });
+      const payMethod = (body.payment_method || 'CASH').toUpperCase();
+      const nowTs = formatLocalDateTime();
+
+      db.exec('BEGIN');
+      try {
+        db.prepare(`
+          UPDATE customers SET credit_balance = MAX(0, credit_balance - ?), updated_at = ? WHERE id = ? AND shop_id = ?
+        `).run(amount, nowTs, cid, shopId);
+        db.prepare(`
+          INSERT INTO khata_transactions (shop_id, customer_id, sale_id, type, amount, payment_method, notes, created_at)
+          VALUES (?, ?, NULL, 'PAYMENT_RECEIVED', ?, ?, ?, ?)
+        `).run(shopId, cid, amount, payMethod, body.notes || 'Khata recovery received', nowTs);
+        logAudit(shopId, 'KHATA_PAYMENT', 'INFO', actorName, cust.name, `Udhaar recovery from ${cust.name}: ${amount} (${payMethod})`, { cid, amount, payMethod });
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+
+      const updated = plain(db.prepare('SELECT * FROM customers WHERE id = ?').get(cid));
+      return sendJson(res, 200, { ok: true, customer: updated });
+    }
+
+    const custLedgerMatch = pathname.match(/^\/api\/customers\/(\d+)\/ledger$/);
+    if (method === 'GET' && custLedgerMatch) {
+      const cid = Number(custLedgerMatch[1]);
+      const customer = plain(db.prepare('SELECT * FROM customers WHERE id = ? AND shop_id = ?').get(cid, shopId));
+      if (!customer) return sendJson(res, 404, { ok: false, error: 'Customer not found' });
+      const ledger = plainAll(db.prepare('SELECT * FROM khata_transactions WHERE shop_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 100').all(shopId, cid));
+      return sendJson(res, 200, { ok: true, customer, ledger });
+    }
+
+    // 11. Automated Multi-Horizon Audit Engine
+    if (method === 'GET' && pathname === '/api/audit') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const period = parsedUrl.searchParams.get('period') || 'daily';
+      const customStart = parsedUrl.searchParams.get('start') || '';
+      const customEnd = parsedUrl.searchParams.get('end') || '';
+      const { startDate, endDate, prevStartDate, prevEndDate } = resolvePeriodDates(period, customStart, customEnd);
+
+      const currentReport = computeAuditReport(shopId, startDate, endDate);
+      const previousReport = computeAuditReport(shopId, prevStartDate, prevEndDate);
+      const auditLogs = plainAll(db.prepare('SELECT * FROM audit_logs WHERE shop_id = ? ORDER BY id DESC LIMIT 80').all(shopId));
+      const closures = plainAll(db.prepare('SELECT * FROM day_closures WHERE shop_id = ? ORDER BY id DESC LIMIT 20').all(shopId));
+
+      return sendJson(res, 200, {
+        ok: true,
+        period,
+        report: currentReport,
+        previous_pnl: previousReport.pnl,
+        audit_logs: auditLogs,
+        day_closures: closures
+      });
+    }
+
+    // 12. Nightly Z-Report Cash Drawer Close
+    if (method === 'POST' && pathname === '/api/day-close') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const body = await readJsonBody(req);
+      const today = body.closure_date || formatLocalDate();
+      const report = computeAuditReport(shopId, today, today);
+      const d = report.payments_and_drawer;
+      const expectedCash = Number(d.expected_cash_in_drawer || 0);
+      const countedCash = Number(body.counted_cash ?? expectedCash);
+      const variance = Math.round((countedCash - expectedCash) * 100) / 100;
+
+      const r = db.prepare(`
+        INSERT INTO day_closures (
+          shop_id, closure_date, opening_cash, cash_sales, khata_cash_in, cash_expenses, cash_refunds,
+          expected_cash, counted_cash, variance, digital_total, net_revenue, net_profit, closed_by, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        shopId,
+        today,
+        d.opening_cash_float,
+        d.cash_sales_collected,
+        d.khata_cash_recovered,
+        d.cash_expenses_paid,
+        expectedCash,
+        countedCash,
+        variance,
+        d.digital_sales_collected + d.khata_digital_recovered,
+        report.pnl.net_sales_revenue,
+        report.pnl.pure_net_profit,
+        actorName,
+        body.notes || '',
+        formatLocalDateTime()
+      );
+
+      const closure = plain(db.prepare('SELECT * FROM day_closures WHERE id = ?').get(Number(r.lastInsertRowid)));
+      logAudit(
+        shopId,
+        'Z_CLOSE',
+        variance < 0 ? 'ALERT' : 'INFO',
+        actorName,
+        `Z-${today}`,
+        `Day Close Z-Report (${today}): Expected Cash ${expectedCash}, Counted ${countedCash}, Variance ${variance}`,
+        closure
+      );
+      performAutoDailyBackup(shopId);
+      return sendJson(res, 201, { ok: true, closure, report, settings: getSettings(shopId) });
+    }
+
+    // 13. Settings Update
+    if (method === 'PUT' && pathname === '/api/settings') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const body = await readJsonBody(req);
+      const updated = updateSettings(shopId, body, actorName);
+      broadcastEvent(shopId, 'settings_updated', { settings: updated });
+      return sendJson(res, 200, { ok: true, settings: updated });
+    }
+
+    // 14. Full Scoped Shop JSON Backup Download
+    if (method === 'GET' && pathname === '/api/backup') {
+      if (!requireOwnerOrManager(auth, res)) return;
+      const backup = buildShopBackupObject(shopId);
+      const safeSlug = String(auth.shop.shop_name || 'landa_shop').replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${safeSlug}_backup_${formatLocalDate()}.json"`
+      });
+      res.end(JSON.stringify(backup, null, 2));
+      return;
+    }
+
+    // 14B. Full JSON Cloud/VPS Restore for Current Shop
+    if (method === 'POST' && pathname === '/api/restore') {
+      if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can restore database backups' });
+      const snap = await readJsonBody(req, 60 * 1024 * 1024);
+      if (!snap || typeof snap !== 'object' || (!Array.isArray(snap.items) && !snap.settings)) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid LandaPro backup JSON file' });
+      }
+
+      db.exec('BEGIN');
+      try {
+        db.exec('PRAGMA foreign_keys = OFF;');
+        const oldSales = plainAll(db.prepare('SELECT id FROM sales WHERE shop_id = ?').all(shopId));
+        if (oldSales.length > 0) {
+          const ph = oldSales.map(() => '?').join(',');
+          db.prepare(`DELETE FROM sale_items WHERE sale_id IN (${ph})`).run(...oldSales.map((s) => s.id));
+        }
+        db.prepare('DELETE FROM khata_transactions WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM sales WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM items WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM lots WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM expenses WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM customers WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM day_closures WHERE shop_id = ?').run(shopId);
+
+        if (snap.settings && typeof snap.settings === 'object') {
+          // Keep current registered shop_name unless explicitly restoring
+          const mergedSettings = { ...snap.settings, shop_name: snap.settings.shop_name || auth.shop.shop_name };
+          const sStmt = db.prepare('INSERT OR REPLACE INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?)');
+          for (const [k, v] of Object.entries(mergedSettings)) sStmt.run(shopId, k, String(v));
+        }
+
+        if (Array.isArray(snap.categories)) {
+          const cStmt = db.prepare(`INSERT OR IGNORE INTO categories (shop_id, name, group_name, icon_key, accent_color, is_custom, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const c of snap.categories) {
+            cStmt.run(shopId, c.name, c.group_name || 'General', c.icon_key || 'tag', c.accent_color || '#38bdf8', c.is_custom || 0, c.sort_order || 100, c.created_at || formatLocalDateTime());
+          }
+        }
+
+        const lotIdMap = {};
+        if (Array.isArray(snap.lots)) {
+          const lStmt = db.prepare(`INSERT INTO lots (shop_id, code, name, supplier_name, category, purchase_cost, transport_cost, total_cost, amount_paid, balance_due, expected_pieces, avg_unit_cost, purchased_at, notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const l of snap.lots) {
+            const totalC = Number(l.total_cost || 0);
+            const paidC = l.amount_paid !== undefined ? Number(l.amount_paid) : totalC;
+            const dueC = l.balance_due !== undefined ? Number(l.balance_due) : Math.max(0, totalC - paidC);
+            const r = lStmt.run(shopId, l.code, l.name, l.supplier_name || '', l.category || 'Mixed', l.purchase_cost || 0, l.transport_cost || 0, totalC, paidC, dueC, l.expected_pieces || 1, l.avg_unit_cost || 0, l.purchased_at || formatLocalDate(), l.notes || '', l.status || 'active', l.created_at || formatLocalDateTime());
+            lotIdMap[l.id] = Number(r.lastInsertRowid);
+          }
+        }
+
+        const itemIdMap = {};
+        if (Array.isArray(snap.items)) {
+          const iStmt = db.prepare(`INSERT INTO items (shop_id, sku, title, category, grade, size_label, color_hex, color_name, image_url, asking_price, original_asking_price, cost_price, cost_source, lot_id, qty_total, qty_available, qty_sold, status, rack_location, notes, created_at, sold_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const i of snap.items) {
+            const mappedLot = i.lot_id ? (lotIdMap[i.lot_id] || null) : null;
+            const r = iStmt.run(shopId, i.sku, i.title, i.category, i.grade || 'Grade A', i.size_label || 'Free', i.color_hex || '#475569', i.color_name || 'Mix', i.image_url || '', i.asking_price || 0, i.original_asking_price || i.asking_price || 0, i.cost_price || 0, i.cost_source || 'manual', mappedLot, i.qty_total || 1, i.qty_available ?? 1, i.qty_sold || 0, i.status || 'available', i.rack_location || '', i.notes || '', i.created_at || formatLocalDateTime(), i.sold_at || null);
+            itemIdMap[i.id] = Number(r.lastInsertRowid);
+          }
+        }
+
+        const custIdMap = {};
+        if (Array.isArray(snap.customers)) {
+          const cuStmt = db.prepare(`INSERT INTO customers (shop_id, name, phone, notes, total_spent, credit_balance, visits_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const c of snap.customers) {
+            const r = cuStmt.run(shopId, c.name, c.phone || '', c.notes || '', c.total_spent || 0, c.credit_balance || 0, c.visits_count || 0, c.created_at || formatLocalDateTime(), c.updated_at || formatLocalDateTime());
+            custIdMap[c.id] = Number(r.lastInsertRowid);
+          }
+        }
+
+        const saleIdMap = {};
+        if (Array.isArray(snap.sales)) {
+          const saStmt = db.prepare(`INSERT INTO sales (shop_id, receipt_no, customer_id, customer_name, customer_phone, cashier_name, items_count, asking_subtotal, item_discount_total, bill_discount, total_discount, tax_amount, grand_total, total_cost, gross_profit, payment_method, cash_paid, digital_paid, digital_channel, digital_ref, udhaar_amount, cash_tendered, change_returned, status, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const s of snap.sales) {
+            const mappedCust = s.customer_id ? (custIdMap[s.customer_id] || null) : null;
+            const r = saStmt.run(shopId, s.receipt_no, mappedCust, s.customer_name || 'Walk-in', s.customer_phone || '', s.cashier_name || actorName, s.items_count || 1, s.asking_subtotal || 0, s.item_discount_total || 0, s.bill_discount || 0, s.total_discount || 0, s.tax_amount || 0, s.grand_total || 0, s.total_cost || 0, s.gross_profit || 0, s.payment_method || 'CASH', s.cash_paid || 0, s.digital_paid || 0, s.digital_channel || '', s.digital_ref || '', s.udhaar_amount || 0, s.cash_tendered || 0, s.change_returned || 0, s.status || 'COMPLETED', s.notes || '', s.created_at || formatLocalDateTime());
+            saleIdMap[s.id] = Number(r.lastInsertRowid);
+          }
+        }
+
+        if (Array.isArray(snap.sale_items)) {
+          const siStmt = db.prepare(`INSERT INTO sale_items (sale_id, item_id, sku, title, category, image_url, qty, qty_returned, asking_price, sold_price, discount_amount, cost_price, line_total, line_cost, line_profit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const si of snap.sale_items) {
+            const mappedSale = saleIdMap[si.sale_id];
+            if (!mappedSale) continue;
+            const mappedItem = si.item_id ? (itemIdMap[si.item_id] || null) : null;
+            siStmt.run(mappedSale, mappedItem, si.sku, si.title, si.category || 'Mixed', si.image_url || '', si.qty || 1, si.qty_returned || 0, si.asking_price || 0, si.sold_price || 0, si.discount_amount || 0, si.cost_price || 0, si.line_total || 0, si.line_cost || 0, si.line_profit || 0);
+          }
+        }
+
+        if (Array.isArray(snap.expenses)) {
+          const exStmt = db.prepare(`INSERT INTO expenses (shop_id, category, title, amount, payment_source, expense_date, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const ex of snap.expenses) {
+            exStmt.run(shopId, ex.category, ex.title, ex.amount || 0, ex.payment_source || 'CASH', ex.expense_date || formatLocalDate(), ex.notes || '', ex.created_at || formatLocalDateTime());
+          }
+        }
+
+        if (Array.isArray(snap.khata_transactions)) {
+          const ktStmt = db.prepare(`INSERT INTO khata_transactions (shop_id, customer_id, sale_id, type, amount, payment_method, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const kt of snap.khata_transactions) {
+            const mappedCust = custIdMap[kt.customer_id];
+            if (!mappedCust) continue;
+            const mappedSale = kt.sale_id ? (saleIdMap[kt.sale_id] || null) : null;
+            ktStmt.run(shopId, mappedCust, mappedSale, kt.type, kt.amount || 0, kt.payment_method || 'CASH', kt.notes || '', kt.created_at || formatLocalDateTime());
+          }
+        }
+
+        if (Array.isArray(snap.media_files)) {
+          const mStmt = db.prepare(`INSERT OR REPLACE INTO media_files (filename, shop_id, mime_type, data_b64, created_at) VALUES (?, ?, ?, ?, ?)`);
+          for (const mf of snap.media_files) {
+            mStmt.run(mf.filename, shopId, mf.mime_type || 'image/jpeg', mf.data_b64, mf.created_at || formatLocalDateTime());
+            try {
+              fs.writeFileSync(path.join(UPLOADS_DIR, path.basename(mf.filename)), Buffer.from(mf.data_b64, 'base64'));
+            } catch {}
+          }
+        }
+
+        db.exec('PRAGMA foreign_keys = ON;');
+        logAudit(shopId, 'CLOUD_RESTORE', 'WARN', actorName, 'BACKUP-IMPORT', `Restored shop backup (${(snap.items || []).length} items, ${(snap.sales || []).length} sales)`, {});
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        db.exec('PRAGMA foreign_keys = ON;');
+        return sendJson(res, 400, { ok: false, error: `Restore failed: ${err.message}` });
+      }
+
+      broadcastEvent(shopId, 'inventory_updated', { action: 'restore' });
+      return sendJson(res, 200, { ok: true, restoredItems: (snap.items || []).length, restoredSales: (snap.sales || []).length });
+    }
+
+    // 15. Clear Demo Data & Start Fresh Shop
+    if (method === 'POST' && pathname === '/api/reset-fresh') {
+      if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can reset shop data' });
+      db.exec('BEGIN');
+      try {
+        const oldSales = plainAll(db.prepare('SELECT id FROM sales WHERE shop_id = ?').all(shopId));
+        if (oldSales.length > 0) {
+          const ph = oldSales.map(() => '?').join(',');
+          db.prepare(`DELETE FROM sale_items WHERE sale_id IN (${ph})`).run(...oldSales.map((s) => s.id));
+        }
+        db.prepare('DELETE FROM khata_transactions WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM sales WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM items WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM lots WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM expenses WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM customers WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM day_closures WHERE shop_id = ?').run(shopId);
+        logAudit(shopId, 'FRESH_RESET', 'WARN', actorName, 'SHOP-RESET', 'Cleared records for fresh live shop operation', {});
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+      broadcastEvent(shopId, 'inventory_updated', { action: 'reset' });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    return sendJson(res, 404, { ok: false, error: 'Endpoint not found' });
+  } catch (err) {
+    console.error('Server error:', err);
+    return sendJson(res, 500, { ok: false, error: err.message || 'Internal Server Error' });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  const lan = getLanUrls(PORT);
+  console.log(`\n========================================================`);
+  console.log(`  LANDAPRO POS, AUTH, MINI-SLIP PRINTER & AUTO-AUDIT v3`);
+  console.log(`  Counter PC URL : http://localhost:${PORT}`);
+  if (lan.length > 0) {
+    console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);
+  }
+  console.log(`========================================================\n`);
+});

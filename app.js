@@ -260,6 +260,8 @@ function switchAuthTab(mode) {
 
 function showAuthPortal(defaultMode = 'login', hasShops = true) {
   State.authenticated = false;
+  closeMobileCartSheet();
+  syncMobileCartFab();
   if (State.sseSource) {
     State.sseSource.close();
     State.sseSource = null;
@@ -274,6 +276,7 @@ function enterAuthenticatedApp() {
   State.authenticated = true;
   document.getElementById('auth-portal').style.display = 'none';
   document.getElementById('app-shell').style.display = 'block';
+  syncMobileCartFab();
 }
 
 function bindAuthPortalControls() {
@@ -810,9 +813,37 @@ function switchTab(tabName) {
     sec.classList.toggle('active', sec.id === `tab-${tabName}`);
   });
 
+  if (tabName !== 'pos') closeMobileCartSheet();
+  syncMobileCartFab();
+
   if (tabName === 'audit') loadAuditReport(State.currentAuditPeriod);
   else if (tabName === 'lots') refreshLotsAudit();
-  else if (tabName === 'pos') document.getElementById('pos-search')?.focus();
+  else if (tabName === 'pos' && window.innerWidth > 860) document.getElementById('pos-search')?.focus();
+}
+
+function openMobileCartSheet() {
+  document.getElementById('pos-cart-panel')?.classList.add('mobile-open');
+  document.getElementById('mobile-cart-backdrop')?.classList.add('open');
+}
+
+function closeMobileCartSheet() {
+  document.getElementById('pos-cart-panel')?.classList.remove('mobile-open');
+  document.getElementById('mobile-cart-backdrop')?.classList.remove('open');
+}
+
+function syncMobileCartFab() {
+  const fab = document.getElementById('mobile-cart-fab-bar');
+  if (!fab) return;
+  const posActive = document.getElementById('tab-pos')?.classList.contains('active');
+  fab.classList.toggle('visible', Boolean(State.authenticated && posActive));
+  const m = computeCartMath();
+  const heldCount = State.heldCarts.length;
+  const qtyEl = document.getElementById('mfab-qty');
+  const totEl = document.getElementById('mfab-total');
+  const lblEl = document.getElementById('mfab-btn-label');
+  if (qtyEl) qtyEl.textContent = m.totalQty > 0 ? `${m.totalQty} pcs` : (heldCount > 0 ? `${heldCount} held` : '0 pcs');
+  if (totEl) totEl.textContent = money(m.grandTotal);
+  if (lblEl) lblEl.textContent = m.totalQty > 0 ? 'View Slip & Pay' : (heldCount > 0 ? 'Resume Held Slip' : 'Open Slip');
 }
 
 function bindNavigation() {
@@ -1134,6 +1165,7 @@ function updateCartTotals() {
   const tenderedRaw = Number(document.getElementById('cash-tendered-input').value || 0);
   const change = tenderedRaw > m.grandTotal ? tenderedRaw - m.grandTotal : 0;
   document.getElementById('cash-change-display').textContent = money(change);
+  syncMobileCartFab();
 }
 
 // ============================================================================
@@ -1244,6 +1276,11 @@ function bindPosControls() {
   });
 
   document.getElementById('btn-complete-sale').addEventListener('click', completeSaleCheckout);
+
+  document.getElementById('btn-open-mobile-cart')?.addEventListener('click', openMobileCartSheet);
+  document.getElementById('mfab-open-area')?.addEventListener('click', openMobileCartSheet);
+  document.getElementById('btn-close-mobile-cart')?.addEventListener('click', closeMobileCartSheet);
+  document.getElementById('mobile-cart-backdrop')?.addEventListener('click', closeMobileCartSheet);
 
   document.getElementById('btn-open-quick-loose').addEventListener('click', openQuickLooseModal);
   document.querySelectorAll('#ql-mode-tabs .chip').forEach((c) => {
@@ -1376,6 +1413,7 @@ async function completeSaleCheckout() {
     document.getElementById('walkin-inputs-row').style.display = 'grid';
 
     await loadBootstrap();
+    closeMobileCartSheet();
     showToast(`Sale ${res.sale.receipt_no} Audited & Slip Ready!`);
     openSaleSlipModal(res.sale);
 
@@ -1580,7 +1618,7 @@ function renderSnapQueue(focusFirstEmpty = false) {
           <input type="number" class="price-hero-input snap-price-field" data-idx="${idx}" value="${esc(q.asking_price)}" min="1" placeholder="e.g. 2400" />
         </div>
 
-        <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:7px;">
+        <div class="snap-card-row-2" style="display:grid;grid-template-columns:1.4fr 1fr;gap:7px;">
           <select class="input" onchange="handleSnapCatChange(${idx}, this)" style="font-size:12px;padding:7px 8px;">
             ${buildGroupedCategoryOptionsHtml(q.category)}
           </select>
@@ -1590,7 +1628,7 @@ function renderSnapQueue(focusFirstEmpty = false) {
           </select>
         </div>
 
-        <div style="display:grid;grid-template-columns:2fr 1fr 0.8fr;gap:7px;">
+        <div class="snap-card-row-3" style="display:grid;grid-template-columns:2fr 1fr 0.8fr;gap:7px;">
           <input type="text" class="input" style="font-size:12px;padding:7px 8px;" placeholder="Title (Auto if blank)" value="${esc(q.title)}" oninput="updateSnapField(${idx}, 'title', this.value)" />
           <input type="text" class="input" style="font-size:12px;padding:7px 8px;" placeholder="Size" value="${esc(q.size_label)}" oninput="updateSnapField(${idx}, 'size_label', this.value)" />
           <input type="number" class="input mono" style="font-size:12px;padding:7px 8px;" placeholder="Qty" min="1" value="${q.qty}" oninput="updateSnapField(${idx}, 'qty', this.value)" />
@@ -1673,12 +1711,22 @@ async function submitSnapQueue(printTagsAfter = false) {
 function bindSnapControls() {
   const dz = document.getElementById('snap-dropzone');
   const fi = document.getElementById('snap-file-input');
+  const nativeCamBtn = document.getElementById('btn-native-phone-cam');
+  const nativeCamInp = document.getElementById('snap-camera-capture-input');
 
   dz.addEventListener('click', () => fi.click());
   fi.addEventListener('change', () => {
     if (fi.files.length) enqueueImageFiles(fi.files);
     fi.value = '';
   });
+
+  if (nativeCamBtn && nativeCamInp) {
+    nativeCamBtn.addEventListener('click', () => nativeCamInp.click());
+    nativeCamInp.addEventListener('change', () => {
+      if (nativeCamInp.files.length) enqueueImageFiles(nativeCamInp.files);
+      nativeCamInp.value = '';
+    });
+  }
 
   dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));

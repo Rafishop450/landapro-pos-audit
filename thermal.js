@@ -65,8 +65,10 @@ window.ThermalEngine = (() => {
       .replace(/"/g, '&quot;');
   }
 
+  const amount = v => Math.round((Number(v || 0)+Number.EPSILON)*100)/100;
+  const activeUnits = line => Math.max(0, Number(line.qty)-Number(line.qty_returned||0));
   function fmtMoney(n, cur = 'Rs.') {
-    const val = Math.round(Number(n || 0));
+    const val = amount(n);
     if (val < 0) return `-${cur} ${Math.abs(val).toLocaleString()}`;
     return `${cur} ${val.toLocaleString()}`;
   }
@@ -85,9 +87,9 @@ window.ThermalEngine = (() => {
           <td colspan="3" class="t-bold">${idx + 1}. ${escapeHtml(it.title)} <span style="font-weight:400;">[${escapeHtml(it.sku)}]</span></td>
         </tr>
         <tr>
-          <td style="padding-left:8px;">${it.qty} x ${Number(it.sold_price).toLocaleString()}${hasDisc ? ` <s style="font-size:10px;">${Number(it.asking_price).toLocaleString()}</s>` : ''}</td>
-          <td class="t-right">${hasDisc ? `-${Math.round((it.asking_price - it.sold_price) * it.qty)}` : ''}</td>
-          <td class="t-right t-bold">${Math.round(it.line_total).toLocaleString()}</td>
+          <td style="padding-left:8px;">${activeUnits(it)} x ${Number(it.sold_price).toLocaleString()}${hasDisc ? ` <s style="font-size:10px;">${Number(it.asking_price).toLocaleString()}</s>` : ''}</td>
+          <td class="t-right">${hasDisc ? `-${amount((it.asking_price - it.sold_price) * activeUnits(it))}` : ''}</td>
+          <td class="t-right t-bold">${amount(it.line_total).toLocaleString()}</td>
         </tr>
       `;
     }).join('');
@@ -100,6 +102,7 @@ window.ThermalEngine = (() => {
     return `
       <div class="thermal-paper ${widthClass}">
         ${refundedBanner}
+        ${sale.returns?.length ? '<div class="t-center">Returned '+fmtMoney(sale.returns.reduce((sum,r)=>sum+r.amount,0),cur)+'</div>' : ''}
         <div class="t-center">
           <div class="t-shop-title">${escapeHtml(settings.shop_name || 'LANDA MAAL SMART STORE')}</div>
           ${!isExpress && settings.shop_tagline ? `<div style="font-size:10.5px;">${escapeHtml(settings.shop_tagline)}</div>` : ''}
@@ -282,7 +285,7 @@ window.ThermalEngine = (() => {
     const cur = settings.currency || 'Rs.';
     const w = 440;
     const itemLines = (sale.items || []).length;
-    const h = 430 + itemLines * 46;
+    const h = 610 + itemLines * 64;
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -334,7 +337,7 @@ window.ThermalEngine = (() => {
       ctx.fillText(`${i + 1}. ${it.title.slice(0, 34)}`, 22, y);
       y += 17;
       ctx.font = '500 12px Consolas, monospace';
-      ctx.fillText(`   ${it.qty} x ${Math.round(it.sold_price).toLocaleString()} [${it.sku}]`, 22, y);
+      ctx.fillText(`   ${activeUnits(it)} x ${amount(it.sold_price).toLocaleString()} [${it.sku}]`, 22, y);
       ctx.textAlign = 'right';
       ctx.font = '700 12.5px Consolas, monospace';
       ctx.fillText(fmtMoney(it.line_total, cur), w - 22, y);
@@ -356,6 +359,7 @@ window.ThermalEngine = (() => {
       rowLR('Bargain Discount:', `-${fmtMoney(sale.total_discount, cur)}`);
     }
 
+    if (sale.tax_amount) rowLR('Tax',fmtMoney(sale.tax_amount,cur));
     ctx.strokeRect(20, y - 14, w - 40, 32);
     y += 7;
     rowLR('NET PAYABLE:', fmtMoney(sale.grand_total, cur), true);
@@ -366,6 +370,9 @@ window.ThermalEngine = (() => {
       rowLR('Change Returned:', fmtMoney(sale.change_returned || 0, cur));
     }
 
+    if(sale.digital_paid) rowLR(sale.digital_channel||'Digital',fmtMoney(sale.digital_paid,cur));
+    if(sale.udhaar_amount) rowLR('Udhaar',fmtMoney(sale.udhaar_amount,cur));
+    if(sale.status==='REFUNDED') rowLR('REFUNDED','',true);
     // Draw crisp Code-128 Barcode on PNG
     const { clean, bits } = computeBarcodeBits(sale.receipt_no);
     const barW = 1.8;
@@ -386,7 +393,10 @@ window.ThermalEngine = (() => {
     ctx.fillText((settings.receipt_footer_note || 'Thank you for shopping!').slice(0, 48), w / 2, y);
 
     const a = document.createElement('a');
-    a.href = canvas.toDataURL('image/png');
+    const trimmed=document.createElement('canvas');
+    trimmed.width=w; trimmed.height=Math.min(h,y+20);
+    trimmed.getContext('2d').drawImage(canvas,0,0);
+    a.href = trimmed.toDataURL('image/png');
     a.download = `${sale.receipt_no}_slip.png`;
     a.click();
   }
@@ -450,25 +460,28 @@ window.ThermalEngine = (() => {
 
     for (const it of sale.items || []) {
       pushText(`${it.title.slice(0, cols)}\n`);
-      pushText(lr(`  ${it.qty} x ${Math.round(it.sold_price)} [${it.sku}]`, `${Math.round(it.line_total)}`));
+      pushText(lr(`  ${activeUnits(it)} x ${amount(it.sold_price)} [${it.sku}]`, `${amount(it.line_total)}`));
     }
     pushText(line);
-    pushText(lr('Asking Total:', `${cur} ${Math.round(sale.asking_subtotal)}`));
+    if (sale.tax_amount) pushText(lr('Tax:',fmtMoney(sale.tax_amount,cur)));
+    pushText(lr('Asking Total:', `${cur} ${amount(sale.asking_subtotal)}`));
     if (Number(sale.total_discount) > 0) {
-      pushText(lr('Bargain Discount:', `-${cur} ${Math.round(sale.total_discount)}`));
+      pushText(lr('Bargain Discount:', `-${cur} ${amount(sale.total_discount)}`));
     }
 
     pushBytes(0x1B, 0x45, 0x01, 0x1D, 0x21, 0x10);
-    pushText(lr('NET TOTAL:', `${cur} ${Math.round(sale.grand_total)}`));
+    pushText(lr('NET TOTAL:', `${cur} ${amount(sale.grand_total)}`));
     pushBytes(0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00);
     pushText(line);
     pushText(lr('Payment:', sale.payment_method));
+    if(sale.digital_paid) pushText(lr(sale.digital_channel || 'Digital',fmtMoney(sale.digital_paid,cur)));
+    if(sale.status==='REFUNDED')pushText('REFUNDED\n');
     if (Number(sale.cash_paid) > 0) {
-      pushText(lr('Cash Received:', `${cur} ${Math.round(sale.cash_tendered || sale.cash_paid)}`));
-      pushText(lr('Change Back:', `${cur} ${Math.round(sale.change_returned || 0)}`));
+      pushText(lr('Cash Received:', `${cur} ${amount(sale.cash_tendered || sale.cash_paid)}`));
+      pushText(lr('Change Back:', `${cur} ${amount(sale.change_returned || 0)}`));
     }
     if (Number(sale.udhaar_amount) > 0) {
-      pushText(lr('Udhaar Balance:', `${cur} ${Math.round(sale.udhaar_amount)}`));
+      pushText(lr('Udhaar Balance:', `${cur} ${amount(sale.udhaar_amount)}`));
     }
 
     pushBytes(0x1B, 0x61, 0x01);
@@ -487,10 +500,12 @@ window.ThermalEngine = (() => {
       `Receipt: *${sale.receipt_no}*`,
       `Date: ${(sale.created_at || '').slice(0, 16)}`,
       `------------------------`,
-      ...(sale.items || []).map((i, idx) => `${idx + 1}. ${i.title} (${i.sku}) — ${i.qty} x ${cur}${Math.round(i.sold_price)} = *${cur}${Math.round(i.line_total)}*`),
+      ...(sale.items || []).map((i, idx) => `${idx + 1}. ${i.title} (${i.sku}) — ${activeUnits(i)} x ${cur}${amount(i.sold_price)} = *${cur}${amount(i.line_total)}*`),
       `------------------------`,
-      Number(sale.total_discount) > 0 ? `Special Bargain Discount: *-${cur} ${Math.round(sale.total_discount)}*` : null,
-      `*NET TOTAL: ${cur} ${Math.round(sale.grand_total).toLocaleString()}*`,
+      Number(sale.total_discount) > 0 ? `Special Bargain Discount: *-${cur} ${amount(sale.total_discount)}*` : null,
+      sale.tax_amount ? 'Tax '+fmtMoney(sale.tax_amount,cur) : null,
+      sale.status==='REFUNDED' ? 'REFUNDED' : null,
+      `*NET TOTAL: ${cur} ${amount(sale.grand_total).toLocaleString()}*`,
       `Paid via: ${sale.payment_method}`,
       `${settings.receipt_footer_note || 'Thank you for shopping!'}`
     ].filter(Boolean).join('\n');

@@ -1,0 +1,126 @@
+// Integration checks run against a new local shop in a disposable data directory.
+const { test }=require('node:test');
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
+const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
+const {once}=require('node:events');
+const {setTimeout:delay}=require('node:timers/promises');
+test('Rafi Shop workflow checks',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rafi-test-'));
+  const port=32000+Math.floor(Math.random()*10000);
+  const base='http://127.0.0.1:'+port;
+  const proc=spawn(process.execPath,['--no-warnings','server.js'],{cwd:__dirname,env:{...process.env,DATA_DIR:dir,PORT:String(port),RENDER:''},stdio:['ignore','pipe','inherit']});
+  t.after(async()=>{if(proc.exitCode===null){const end=once(proc,'exit');proc.kill();await end;}fs.rmSync(dir,{recursive:true,force:true});});
+  await once(proc.stdout,'data');
+  function client(){
+    let cookie='';
+    return async function api(url,body,method=body?'POST':'GET',expected=0){
+      const r=await fetch(base+'/api/'+url,{method,headers:{cookie,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+      const obj=await r.json();
+      if(expected)assert.equal(r.status,expected,url+' '+obj.error);else assert.ok(r.ok,url+' '+obj.error);
+      if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+      return obj;
+    };
+  }
+  const api=client(), staff=client();
+  const login_id='test-owner', password=randomUUID(), recovery_pin=randomUUID();
+  const quick={items:[{title:'Test blanket',qty:3,sold_price:100,asking_price:100}]};
+  const get=()=>api('bootstrap');
+  const postSale=async options=>(await api('sales',{...quick,...options})).sale;
+  const refund=(sale,all=false)=>api('sales/'+sale.id+(all?'/refund':'/return-item'),{return_qty:1,sale_item_id:sale.items[0].id});
+  await t.test('Setup, sign-out and sign-in',async()=>{
+    assert.equal((await api('auth/status')).authenticated,false);
+    await api('auth/register',{shop_name:'Demo shop',login_id,full_name:'Shop owner',password,recovery_pin,load_sample_data:true});
+    assert.equal((await get()).items.length,10);
+    await api('auth/logout',{});await api('auth/login',{login_id,password});assert.equal((await get()).user.role,'OWNER');
+  });
+  await t.test('Staff roles and private reporting',async()=>{
+    const login={login_id:'counter',password:randomUUID()};
+    await api('staff',{full_name:'Test cashier',...login,role:'CASHIER'});
+    await staff('auth/login',login);
+    await staff('audit',null,'GET',403);
+    const info=await staff('bootstrap');assert.equal(info.items[0].cost_price,undefined);assert.equal(info.settings.owner_pin,undefined);
+  });
+  await t.test('Category, bale, supplier payment, stock and markdown',async()=>{
+    await api('categories',{name:'Tea towels'});
+    const {lot}=await api('lots',{name:'Test lot',category:'Tea towels',purchase_cost:900,transport_cost:100,amount_paid:200,expected_pieces:10});
+    assert.equal(lot.avg_unit_cost,100);await api('lots/'+lot.id+'/pay',{amount:200});
+    assert.equal((await get()).lots[0].balance_due,600);
+    const it=(await api('items',{title:'House textile',category:'Tea towels',lot_id:lot.id,asking_price:200,qty:5})).items[0];
+    assert.equal(it.cost_price,100);
+    await api('items/markdown',{item_ids:[it.id],discount_pct:20});
+    assert.equal((await get()).items[0].asking_price,160);
+  });
+  await t.test('Short tender, overpayment, incomplete splits and invalid units roll back',async()=>{
+    const n=(await get()).items.length;
+    for(const invalid of [{cash_tendered:20},{payment_method:'SPLIT',cash_paid:150},{payment_method:'SPLIT',cash_paid:320},{payment_method:'UDHAAR'},{items:[{qty:-1,sold_price:40}]}])await api('sales',{...quick,...invalid},'POST',400);
+    assert.equal((await get()).items.length,n);
+  });
+  await t.test('A retried checkout issues one receipt and deducts stock once',async()=>{
+    const item=(await get()).items[0],data={items:[{item_id:item.id,qty:1}],request_id:randomUUID(),cash_tendered:200};
+    const [a,b]=await Promise.all([postSale(data),postSale(data)]);
+    assert.equal(a.id,b.id);assert.equal(a.change_returned,40);
+    assert.equal((await get()).items.find(it=>it.id===item.id).qty_available,item.qty_available-1);
+    await refund(a,true);
+    assert.equal((await get()).items.find(it=>it.id===item.id).qty_available,item.qty_available);
+  });
+  await t.test('Three separate bank-payment returns clear both balance and revenue',async()=>{
+    const a=await postSale({payment_method:'BANK'});
+    for(const expected of [200,100,0]) {
+      const {sale,refund:amount}=await refund(a);
+      assert.equal(amount.digital,100);assert.equal(sale.digital_paid,expected);assert.equal(sale.grand_total,expected);
+    }
+    await api('sales/'+a.id+'/refund',{},'POST',409);
+  });
+  await t.test('Tax, discounts, digital channels and split returns',async()=>{
+    await api('settings',{tax_rate_pct:10},'PUT');
+    const a=await postSale({payment_method:'SPLIT',cash_paid:120,digital_paid:177,digital_channel:'JAZZCASH',bill_discount:30});
+    assert.equal(a.tax_amount,27);assert.equal(a.grand_total,297);assert.equal(a.gross_profit,144);
+    const r=await refund(a);assert.equal(r.refund.cash,99);assert.equal(r.sale.tax_amount,18);
+    assert.equal(r.sale.grand_total,198);assert.equal(r.sale.gross_profit,96);
+    await refund(a,true);
+    await api('settings',{tax_rate_pct:0},'PUT');
+    for (const payment_method of ['EASYPAISA','JAZZCASH','BANK']) assert.equal((await postSale({payment_method})).digital_paid,300);
+  });
+  await t.test('Khata, overpayment prevention, credit reversal and customer spend',async()=>{
+    const {customer}=await api('customers',{name:'Test customer'});
+    const a=await postSale({payment_method:'UDHAAR',customer_id:customer.id});
+    const url='customers/'+customer.id;
+    await api(url+'/payment',{amount:310},'POST',400);
+    await api(url+'/payment',{amount:40});
+    assert.equal((await refund(a)).refund.credit,100);
+    const r=await refund(a,true);assert.equal(r.refund.cash,40);assert.equal(r.refund.credit,160);
+    const c=(await api(url+'/ledger')).customer;assert.equal(c.credit_balance,0);assert.equal(c.total_spent,0);
+  });
+  await t.test('Expenses, audit periods and drawer close',async()=>{
+    await postSale({});
+    await api('expenses',{category:'Packaging',title:'Tape',amount:50,payment_source:'CASH'});
+    for(const period of ['daily','weekly','monthly','last30','all']) {
+      const audit=(await api('audit?period='+period)).report;
+      assert.equal(audit.pnl.net_sales_revenue,1200);assert.equal(audit.pnl.total_expenses,50);
+      assert.equal(audit.payments_and_drawer.expected_cash_in_drawer,5250);
+    }
+    const c=(await api('day-close',{counted_cash:5250})).closure;
+    assert.equal(c.variance,0);assert.equal((await get()).closedToday,true);
+  });
+  await t.test('Complete restore of supported data, totals and image references',async()=>{
+    const original=await api('backup');
+    await api('restore',{settings:{}},'POST',400);
+    await api('restore',original);const restored=await api('backup');
+    for(const k of ['items','lots','sales','sale_items','sale_returns','media_files','customers','expenses','khata_transactions','day_closures'])assert.equal(restored[k].length,original[k].length,k);
+    assert.equal(restored.media_files.length,10);
+    for(const image of restored.media_files)assert.ok(restored.items.some(i=>i.image_url==='/uploads/'+image.filename));
+    assert.equal((await get()).todayAudit.pnl.net_sales_revenue,1200);
+    await delay(2900);
+    const folder=path.join(dir,'backups');
+    const copy=JSON.parse(fs.readFileSync(path.join(folder,fs.readdirSync(folder)[0])));
+    assert.equal(copy.day_closures.length,1);assert.equal(copy.sales.length,restored.sales.length);
+  });
+  await t.test('Recovery and fresh start on isolated test records',async()=>{
+    const new_password=randomUUID();await api('auth/logout',{});
+    await api('auth/recover',{login_id,recovery_pin,new_password});
+    await api('auth/login',{login_id,password:new_password});
+    await api('reset-fresh',{});assert.equal((await get()).items.length,0);
+  });
+});

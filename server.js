@@ -1,4 +1,9 @@
+process.env.TZ = process.env.TZ || 'Asia/Karachi';
+const crypto = require('node:crypto');
 const http = require('node:http');
+const round2 = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const validMoney = v => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1e10 && Math.abs(round2(v)-Number(v)) < 1e-7;
+const temporaryStorage = !!process.env.RENDER && process.env.POS_PERSISTENT_STORAGE !== 'true';
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -44,7 +49,9 @@ const SESSION_COOKIE = 'landapro_session';
 const sseClients = new Map();
 
 function broadcastEvent(shopId, eventName, payload = {}) {
-  const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  // Refresh by event name. No financial or staff data in push notifications.
+  const msg = `event: ${eventName}\ndata: {}\n\n`;
+  scheduleBackup(shopId);
   for (const [res, clientShopId] of sseClients.entries()) {
     if (Number(clientShopId) !== Number(shopId)) continue;
     try {
@@ -56,7 +63,9 @@ function broadcastEvent(shopId, eventName, payload = {}) {
 }
 
 function getLanUrls(port) {
-  const nets = os.networkInterfaces();
+  let nets;
+  if (process.env.RENDER) return [];
+  try { nets = os.networkInterfaces(); } catch { return []; }
   const urls = [];
   for (const name of Object.keys(nets)) {
     for (const net of nets[name] || []) {
@@ -82,7 +91,8 @@ const MIME_TYPES = {
 };
 
 function sendJson(res, statusCode, obj, extraHeaders = {}) {
-  const body = JSON.stringify(obj);
+  const hiddenFields = new Set(['owner_pin','cost_price','line_cost','line_profit','gross_profit','total_cost','avg_unit_cost','default_cost_ratio','purchase_cost','transport_cost','balance_due','amount_paid']);
+  const body = JSON.stringify(obj, res.cashier ? (key,val)=>hiddenFields.has(key)?undefined:val : undefined);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -107,7 +117,7 @@ function extractSessionToken(req) {
 }
 
 function buildSessionCookieHeader(token, maxAgeSeconds = 30 * 86400) {
-  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax`;
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax${process.env.RENDER ? '; Secure' : ''}`;
 }
 
 function readJsonBody(req, maxBytes = 40 * 1024 * 1024) {
@@ -172,7 +182,7 @@ function resolvePeriodDates(period, customStart, customEnd) {
     return {
       startDate: customStart,
       endDate: customEnd,
-      prevStartDate: shiftDays(customStart, -7),
+      prevStartDate: shiftDays(customStart, -1 - Math.round((Date.parse(customEnd)-Date.parse(customStart))/86400000)),
       prevEndDate: shiftDays(customStart, -1)
     };
   }
@@ -233,45 +243,56 @@ function getSaleWithItems(shopId, saleIdOrReceipt) {
   }
   if (!sale) return null;
   const items = plainAll(db.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC').all(sale.id));
-  return { ...sale, items };
+  const returns = plainAll(db.prepare('SELECT * FROM sale_returns WHERE shop_id=? AND sale_id=? ORDER BY id').all(shopId,sale.id));
+  return { ...sale, items, returns };
 }
 
 function buildShopBackupObject(shopId) {
   const sid = Number(shopId);
   const sales = plainAll(db.prepare('SELECT * FROM sales WHERE shop_id = ? ORDER BY id ASC').all(sid));
-  const saleIds = sales.map((s) => s.id);
-  let saleItems = [];
-  if (saleIds.length > 0) {
-    const ph = saleIds.map(() => '?').join(',');
-    saleItems = plainAll(db.prepare(`SELECT * FROM sale_items WHERE sale_id IN (${ph}) ORDER BY id ASC`).all(...saleIds));
-  }
+  const saleItems = plainAll(db.prepare('SELECT si.* FROM sale_items si JOIN sales s ON si.sale_id=s.id WHERE s.shop_id=? ORDER BY si.id').all(sid));
 
   return {
     exported_at: formatLocalDateTime(),
-    app: 'Rafi Shop POS & Auto-Audit OS v3.5',
+    app: 'Rafi Shop POS 4',
+    format_version: 4,
     shop_id: sid,
-    settings: getSettings(sid),
+    settings: { ...getSettings(sid), owner_pin: undefined },
     categories: getCategories(sid),
     lots: plainAll(db.prepare('SELECT * FROM lots WHERE shop_id = ? ORDER BY id ASC').all(sid)),
     items: plainAll(db.prepare('SELECT * FROM items WHERE shop_id = ? ORDER BY id ASC').all(sid)),
     customers: plainAll(db.prepare('SELECT * FROM customers WHERE shop_id = ? ORDER BY id ASC').all(sid)),
     sales,
     sale_items: saleItems,
+    sale_returns: plainAll(db.prepare('SELECT * FROM sale_returns WHERE shop_id=? ORDER BY id').all(sid)),
     expenses: plainAll(db.prepare('SELECT * FROM expenses WHERE shop_id = ? ORDER BY id ASC').all(sid)),
     khata_transactions: plainAll(db.prepare('SELECT * FROM khata_transactions WHERE shop_id = ? ORDER BY id ASC').all(sid)),
     day_closures: plainAll(db.prepare('SELECT * FROM day_closures WHERE shop_id = ? ORDER BY id ASC').all(sid)),
-    audit_logs: plainAll(db.prepare('SELECT * FROM audit_logs WHERE shop_id = ? ORDER BY id DESC LIMIT 500').all(sid)),
+    audit_logs: plainAll(db.prepare('SELECT * FROM audit_logs WHERE shop_id = ? ORDER BY id DESC').all(sid)).map(r=>r.event_type==='SETTINGS_UPDATE'?{...r,details_json:'{}'}:r),
     media_files: plainAll(db.prepare('SELECT * FROM media_files WHERE shop_id = ?').all(sid))
   };
 }
 
+const backupTimers = new Map();
+function scheduleBackup(shopId) {
+  if (backupTimers.has(shopId)) return;
+  backupTimers.set(shopId, setTimeout(() => {
+    backupTimers.delete(shopId);
+    performAutoDailyBackup(shopId);
+  }, 2500));
+}
 function performAutoDailyBackup(shopId) {
   try {
     const today = formatLocalDate();
     const targetFile = path.join(BACKUPS_DIR, `auto_backup_shop${shopId}_${today}.json`);
-    if (fs.existsSync(targetFile)) return;
+    // Refresh the daily snapshot after changes, including the final close.
     const snapshot = buildShopBackupObject(shopId);
-    fs.writeFileSync(targetFile, JSON.stringify(snapshot, null, 2), 'utf8');
+    fs.writeFileSync(targetFile + '.tmp', JSON.stringify(snapshot), { mode: 0o600 });
+    fs.renameSync(targetFile + '.tmp',targetFile);
+    const prefix = 'auto_backup_shop' + shopId + '_';
+    for (const name of fs.readdirSync(BACKUPS_DIR).filter(n=>n.startsWith(prefix) && n.endsWith('.json')).sort().slice(0,-7)) {
+      fs.unlinkSync(path.join(BACKUPS_DIR,name));
+    }
   } catch (err) {
     console.error('Auto backup warning:', err.message);
   }
@@ -313,10 +334,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'Rafi Shop POS & Auto-Audit OS v3',
+        app: 'Rafi Shop POS 4.0',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
-        has_registered_shops: hasAnyRegisteredUsers()
+        temporaryStorage, has_registered_shops: hasAnyRegisteredUsers()
       });
     }
 
@@ -328,7 +349,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         authenticated: Boolean(auth),
-        has_registered_shops: hasAnyRegisteredUsers(),
+        temporaryStorage, has_registered_shops: hasAnyRegisteredUsers(),
         user: auth?.user || null,
         shop: auth?.shop || null
       });
@@ -385,7 +406,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Serve Public Frontend Shell Assets (supports both ./public/ and root flat layout safely)
-    const ALLOWED_FRONTEND_ASSETS = new Set(['index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js', 'favicon.ico']);
+    const ALLOWED_FRONTEND_ASSETS = new Set(['index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js', 'favicon.ico', 'counter.webp', 'retail.css', 'retail.js']);
     if (method === 'GET' && !pathname.startsWith('/api/') && !pathname.startsWith('/uploads/')) {
       const cleanRel = pathname === '/' ? 'index.html' : path.basename(pathname);
       const targetAsset = ALLOWED_FRONTEND_ASSETS.has(cleanRel) ? cleanRel : 'index.html';
@@ -408,24 +429,23 @@ const server = http.createServer(async (req, res) => {
     }
 
     const shopId = Number(auth.shopId);
+    res.cashier = auth.user.role==='CASHIER';
     const actorName = auth.user.full_name;
 
     // Uploaded Media (Authenticated)
     if (method === 'GET' && pathname.startsWith('/uploads/')) {
       const safeName = path.basename(pathname);
+      const mediaRow = db.prepare('SELECT * FROM media_files WHERE shop_id=? AND filename=?').get(shopId,safeName);
+      const legacy = /^studio_[a-z0-9_]+\.svg$/.test(safeName) && db.prepare('SELECT 1 FROM items WHERE shop_id=? AND image_url=?').get(shopId,pathname);
       const fullPath = path.join(UPLOADS_DIR, safeName);
-      if (fs.existsSync(fullPath)) {
-        return serveStaticFile(res, fullPath);
+      if (mediaRow || (legacy && fs.existsSync(fullPath))) {
+        const buf = mediaRow ? Buffer.from(mediaRow.data_b64, 'base64') : fs.readFileSync(fullPath);
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[path.extname(safeName)] || 'application/octet-stream',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          'X-Content-Type-Options':'nosniff','Cache-Control':'private, max-age=3600' });
+        return res.end(buf);
       }
-      const mediaRow = plain(db.prepare('SELECT * FROM media_files WHERE filename = ?').get(safeName));
-      if (mediaRow && mediaRow.data_b64) {
-        const buf = Buffer.from(mediaRow.data_b64, 'base64');
-        try { fs.writeFileSync(fullPath, buf); } catch {}
-        res.writeHead(200, { 'Content-Type': mediaRow.mime_type || 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
-        res.end(buf);
-        return;
-      }
-      return serveStaticFile(res, fullPath);
+      return sendJson(res,404,{ok:false,error:'Photo not found'});
     }
 
     // SSE Live Stream (Scoped to shopId)
@@ -437,7 +457,11 @@ const server = http.createServer(async (req, res) => {
       });
       res.write(`event: connected\ndata: {"ts":"${formatLocalDateTime()}","shopId":${shopId}}\n\n`);
       sseClients.set(res, shopId);
-      req.on('close', () => sseClients.delete(res));
+      const heartbeat = setInterval(() => {
+        if (!getSessionAuth(token)) return res.end();
+        res.write(': active\n\n');
+      }, 25000);
+      res.on('close', () => { clearInterval(heartbeat); sseClients.delete(res); });
       return;
     }
 
@@ -505,10 +529,22 @@ const server = http.createServer(async (req, res) => {
       const expenses = plainAll(db.prepare('SELECT * FROM expenses WHERE shop_id = ? ORDER BY expense_date DESC, id DESC LIMIT 50').all(shopId));
       const staff = auth.user.role === 'CASHIER' ? [] : listShopStaff(shopId);
       const todayAudit = computeAuditReport(shopId, today, today);
+      const closure = db.prepare('SELECT * FROM day_closures WHERE shop_id=? AND closure_date=? ORDER BY id DESC LIMIT 1').get(shopId,today);
+      if (auth.user.role === 'CASHIER') {
+        delete settings.owner_pin;
+        for (const x of [...items,...lots,...recentSales]) {
+          for (const key of ['cost_price','gross_profit','avg_unit_cost','total_cost','purchase_cost','transport_cost','amount_paid','balance_due']) delete x[key];
+        }
+        todayAudit.pnl = { net_sales_revenue:todayAudit.pnl.net_sales_revenue };
+        todayAudit.live_inventory_audit = { available_units:todayAudit.live_inventory_audit.available_units };
+        for (const k of Object.keys(todayAudit)) if (!['pnl','live_inventory_audit'].includes(k)) delete todayAudit[k];
+      }
 
       return sendJson(res, 200, {
         ok: true,
-        today,
+        week: auth.user.role==='CASHIER' ? [] : plainAll(db.prepare(`SELECT substr(created_at,1,10) AS day, SUM(grand_total) AS revenue
+          FROM sales WHERE shop_id=? AND status!='REFUNDED' AND substr(created_at,1,10) BETWEEN ? AND ? GROUP BY 1`).all(shopId,shiftDays(today,-6),today)),
+        today, temporaryStorage, closedToday: Boolean(closure),
         user: auth.user,
         shop: auth.shop,
         lanUrls: getLanUrls(PORT),
@@ -573,6 +609,8 @@ const server = http.createServer(async (req, res) => {
         `);
 
         for (const entry of rawList) {
+          if(!validMoney(entry.asking_price ?? entry.price ?? 0) || !Number.isSafeInteger(Number(entry.qty ?? 1)) || Number(entry.qty ?? 1)<1) throw new Error('Check item price and quantity.');
+          if (entry.lot_id && !db.prepare('SELECT 1 FROM lots WHERE id=? AND shop_id=?').get(Number(entry.lot_id),shopId)) throw new Error('Choose an existing bale.');
           const askingPrice = Math.max(0, Number(entry.asking_price ?? entry.price ?? 0));
           if (!askingPrice && askingPrice !== 0) continue;
 
@@ -810,12 +848,13 @@ const server = http.createServer(async (req, res) => {
     const lotPayMatch = pathname.match(/^\/api\/lots\/(\d+)\/pay$/);
     if (method === 'POST' && lotPayMatch) {
       if (!requireOwnerOrManager(auth, res)) return;
+      const body = await readJsonBody(req);
       const lotId = Number(lotPayMatch[1]);
       const lot = plain(db.prepare('SELECT * FROM lots WHERE id = ? AND shop_id = ?').get(lotId, shopId));
       if (!lot) return sendJson(res, 404, { ok: false, error: 'Bale not found' });
 
-      const body = await readJsonBody(req);
-      const payAmt = Math.max(0, Math.min(Number(lot.balance_due || 0), Number(body.amount || 0)));
+      const payAmt=Number(body.amount);
+      if (!validMoney(payAmt) || payAmt>round2(lot.balance_due)) return sendJson(res,400,{ok:false,error:'Payment exceeds the balance due.'});
       if (payAmt <= 0) return sendJson(res, 400, { ok: false, error: 'Payment amount must be > 0' });
 
       db.prepare(`
@@ -830,6 +869,16 @@ const server = http.createServer(async (req, res) => {
     // 6. POS Checkout & Instant Thermal Slip Creation
     if (method === 'POST' && pathname === '/api/sales') {
       const body = await readJsonBody(req);
+      const requestId = String(body.request_id || '');
+      const fingerprint = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      if (requestId) {
+        if (requestId.length > 90) return sendJson(res,400,{ok:false,error:'Invalid checkout reference'});
+        const prev = db.prepare('SELECT * FROM checkout_requests WHERE shop_id=? AND request_id=?').get(shopId,requestId);
+        if (prev) {
+          if (prev.user_id !== auth.user.id || prev.fingerprint !== fingerprint) return sendJson(res,409,{ok:false,error:'Check recent receipts before retrying.'});
+          return sendJson(res,200,{ok:true,replayed:true,sale:getSaleWithItems(shopId,prev.sale_id)});
+        }
+      }
       const cartItems = Array.isArray(body.items) ? body.items : [];
       if (cartItems.length === 0) {
         return sendJson(res, 400, { ok: false, error: 'Cart is empty' });
@@ -853,12 +902,16 @@ const server = http.createServer(async (req, res) => {
         const preparedLines = [];
 
         for (const c of cartItems) {
-          const qty = Math.max(1, parseInt(c.qty || 1, 10));
+          const qty = Number(c.qty ?? 1);
+          if (!Number.isSafeInteger(qty) || qty < 1 || qty > 100000 || !validMoney(c.sold_price ?? c.asking_price ?? 0)
+            || !validMoney(c.asking_price ?? 0)) throw new Error('Check the item quantity and price.');
+
           let itemRecord = null;
 
           if (c.item_id) {
             itemRecord = plain(db.prepare('SELECT * FROM items WHERE id = ? AND shop_id = ?').get(Number(c.item_id), shopId));
             if (!itemRecord) throw new Error(`Item #${c.item_id} not found`);
+            if (itemRecord.status !== 'available' || (c.asking_price != null && Number(c.asking_price) !== itemRecord.asking_price)) throw new Error('Stock or price changed. Remove the item and scan again.');
             if (Number(itemRecord.qty_available) < qty) {
               throw new Error(`Item ${itemRecord.sku} (${itemRecord.title}) only has ${itemRecord.qty_available} left in stock`);
             }
@@ -917,19 +970,28 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        const itemDiscountTotal = Math.max(0, askingSubtotal - lineSoldSubtotal);
+        lineSoldSubtotal = round2(lineSoldSubtotal);
+        askingSubtotal = round2(askingSubtotal);
+        totalCost = round2(totalCost);
+        if (![body.bill_discount, body.cash_paid, body.digital_paid, body.cash_tendered].every(x => validMoney(x ?? 0)) ||
+            Number(body.bill_discount || 0) > lineSoldSubtotal) throw new Error('Check the discount and payment amounts.');
+        const itemDiscountTotal = round2(Math.max(0, askingSubtotal - lineSoldSubtotal));
         const billDiscount = Math.max(0, Math.min(lineSoldSubtotal, Number(body.bill_discount || 0)));
-        const totalDiscount = itemDiscountTotal + billDiscount;
-        const taxPct = Math.max(0, Number(body.tax_pct ?? settings.tax_rate_pct ?? 0));
-        const afterDisc = Math.max(0, lineSoldSubtotal - billDiscount);
-        const taxAmount = Math.round((afterDisc * taxPct) / 100);
-        const grandTotal = afterDisc + taxAmount;
-        const grossProfit = afterDisc - totalCost;
+        const totalDiscount = round2(itemDiscountTotal + billDiscount);
+        const taxPct = Math.max(0, Number(settings.tax_rate_pct || 0));
+        const afterDisc = round2(Math.max(0, lineSoldSubtotal - billDiscount));
+        const taxAmount = round2((afterDisc * taxPct) / 100);
+        const grandTotal = round2(afterDisc + taxAmount);
+        if (body.expected_total != null && grandTotal !== round2(body.expected_total)) throw new Error('Total changed. Review the new price before taking payment.');
+        const grossProfit = round2(afterDisc - totalCost);
 
         if (billDiscount > 0 && lineSoldSubtotal > 0) {
+          let remaining = billDiscount, base = lineSoldSubtotal;
           for (const ln of preparedLines) {
-            const share = Math.round((ln.line_total / lineSoldSubtotal) * billDiscount * 100) / 100;
-            ln.line_total = Math.max(0, ln.line_total - share);
+            const share = base > 0 ? round2(remaining * ln.line_total / base) : 0;
+            remaining = round2(remaining - share);
+            base = round2(base - ln.line_total);
+            ln.line_total = round2(Math.max(0, ln.line_total - share));
             ln.line_profit = ln.line_total - ln.line_cost;
             ln.discount_amount += Math.round((share / ln.qty) * 100) / 100;
           }
@@ -945,27 +1007,23 @@ const server = http.createServer(async (req, res) => {
 
         if (payMethod === 'CASH') {
           cashPaid = grandTotal;
-          if (cashTendered < grandTotal) cashTendered = grandTotal;
-          changeReturned = Math.max(0, cashTendered - grandTotal);
+          if (body.cash_tendered == null || body.cash_tendered === '') cashTendered = grandTotal;
+          if (cashTendered < grandTotal) throw new Error('Cash received is below the amount due.');
+          changeReturned = round2(cashTendered - grandTotal);
         } else if (['EASYPAISA', 'JAZZCASH', 'BANK'].includes(payMethod)) {
           digitalPaid = grandTotal;
           digitalChannel = payMethod;
           cashTendered = 0;
-        } else if (payMethod === 'UDHAAR') {
-          cashPaid = Math.max(0, Math.min(grandTotal, Number(body.cash_paid || 0)));
-          digitalPaid = Math.max(0, Math.min(grandTotal - cashPaid, Number(body.digital_paid || 0)));
-          udhaarAmount = Math.max(0, grandTotal - cashPaid - digitalPaid);
+        } else if (payMethod === 'UDHAAR' || payMethod === 'SPLIT') {
+          cashPaid = Number(body.cash_paid || 0);
+          digitalPaid = Number(body.digital_paid || 0);
+          udhaarAmount = round2(grandTotal - cashPaid - digitalPaid);
+          if (udhaarAmount < 0) throw new Error('Payment exceeds the bill total.');
+          if (payMethod === 'SPLIT' && udhaarAmount > 0) throw new Error('Split payments must cover the bill. Choose Udhaar to carry a balance.');
+          if (udhaarAmount > 0 && !body.customer_id && (!String(body.customer_name || '').trim() || body.customer_name === 'Walk-in Customer')) throw new Error('Choose a customer for Udhaar.');
+          if (digitalPaid && !['BANK','JAZZCASH','EASYPAISA'].includes(digitalChannel)) throw new Error('Choose the digital payment channel.');
           cashTendered = cashPaid;
-        } else if (payMethod === 'SPLIT') {
-          cashPaid = Math.max(0, Number(body.cash_paid || 0));
-          digitalPaid = Math.max(0, Number(body.digital_paid || 0));
-          udhaarAmount = Math.max(0, grandTotal - cashPaid - digitalPaid);
-          if (!digitalChannel && digitalPaid > 0) digitalChannel = 'EASYPAISA';
-          cashTendered = cashPaid;
-        } else {
-          cashPaid = grandTotal;
-          cashTendered = grandTotal;
-        }
+        } else throw new Error('Choose a valid payment method.');
 
         let customerId = body.customer_id ? Number(body.customer_id) : null;
         let customerName = (body.customer_name && String(body.customer_name).trim()) || 'Walk-in Customer';
@@ -990,6 +1048,7 @@ const server = http.createServer(async (req, res) => {
 
         if (customerId) {
           const cRow = plain(db.prepare('SELECT * FROM customers WHERE id = ? AND shop_id = ?').get(customerId, shopId));
+          if (!cRow) throw new Error('Customer unavailable. Choose a customer again.');
           if (cRow) {
             customerName = cRow.name;
             customerPhone = customerPhone || cRow.phone;
@@ -1042,6 +1101,7 @@ const server = http.createServer(async (req, res) => {
 
         createdSaleId = Number(saleRes.lastInsertRowid);
 
+        if (requestId) db.prepare('INSERT INTO checkout_requests VALUES (?,?,?,?,?)').run(shopId,requestId,createdSaleId,auth.user.id,fingerprint);
         const insLine = db.prepare(`
           INSERT INTO sale_items (
             sale_id, item_id, sku, title, category, image_url, qty, qty_returned,
@@ -1093,7 +1153,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
 
-      performAutoDailyBackup(shopId);
       const fullSale = getSaleWithItems(shopId, createdSaleId);
       broadcastEvent(shopId, 'sale_completed', { sale: fullSale });
       return sendJson(res, 201, { ok: true, sale: fullSale, settings: getSettings(shopId) });
@@ -1123,127 +1182,81 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, sale, settings: getSettings(shopId) });
     }
 
-    // 8A. Partial Line-Item Return & Photo Restock!
-    const lineReturnMatch = pathname.match(/^\/api\/sales\/(\d+)\/return-item$/);
-    if (method === 'POST' && lineReturnMatch) {
-      const saleId = Number(lineReturnMatch[1]);
-      const sale = getSaleWithItems(shopId, saleId);
-      if (!sale) return sendJson(res, 404, { ok: false, error: 'Sale not found' });
-      if (sale.status === 'REFUNDED') return sendJson(res, 400, { ok: false, error: 'Receipt already fully refunded' });
-
+    // Read the request before loading mutable rows. The rest of the transaction is synchronous.
+    const returnRoute = pathname.match(/^\/api\/sales\/(\d+)\/(return-item|refund)$/);
+    if (method === 'POST' && returnRoute) {
       const body = await readJsonBody(req);
-      const saleItemId = Number(body.sale_item_id);
-      const line = sale.items.find((x) => x.id === saleItemId);
-      if (!line) return sendJson(res, 404, { ok: false, error: 'Line item not found on receipt' });
-
-      const returnableQty = Number(line.qty) - Number(line.qty_returned || 0);
-      const retQty = Math.max(1, Math.min(returnableQty, parseInt(body.return_qty || 1, 10)));
-      if (returnableQty <= 0) return sendJson(res, 400, { ok: false, error: 'This item was already returned' });
-
-      const unitPaid = Number(line.qty) > 0 ? Number(line.line_total) / Number(line.qty) : Number(line.sold_price);
-      const refundAmount = Math.round(unitPaid * retQty * 100) / 100;
-      const costReduced = Number(line.cost_price || 0) * retQty;
-      const askReduced = Number(line.asking_price || 0) * retQty;
-      const discReduced = Math.max(0, askReduced - refundAmount);
-
+      const full = returnRoute[2] === 'refund';
+      const saleId = Number(returnRoute[1]);
+      const sale = getSaleWithItems(shopId, saleId);
+      if (!sale) return sendJson(res,404,{ok:false,error:'Receipt not found.'});
+      if (sale.status === 'REFUNDED') return sendJson(res,409,{ok:false,error:'Already refunded.'});
+      if (body.expected_count != null && Number(body.expected_count)!==sale.items_count)
+        return sendJson(res,409,{ok:false,error:'Receipt changed. Reopen it to check the remaining items.'});
+      let refund;
       db.exec('BEGIN');
       try {
-        db.prepare(`
-          UPDATE sale_items
-          SET qty_returned = qty_returned + ?,
-              line_total = MAX(0, line_total - ?),
-              line_cost = MAX(0, line_cost - ?),
-              line_profit = line_total - ? - (line_cost - ?)
-          WHERE id = ?
-        `).run(retQty, refundAmount, costReduced, refundAmount, costReduced, saleItemId);
-
-        if (line.item_id) {
-          db.prepare(`
-            UPDATE items
-            SET qty_available = qty_available + ?, qty_sold = MAX(0, qty_sold - ?), status = 'available', sold_at = NULL
-            WHERE id = ? AND shop_id = ?
-          `).run(retQty, retQty, line.item_id, shopId);
-        }
-
-        const remainingActiveUnits = Number(sale.items_count) - retQty;
-        const nextStatus = remainingActiveUnits <= 0 ? 'REFUNDED' : 'PARTIAL_RETURN';
-
-        db.prepare(`
-          UPDATE sales
-          SET items_count = MAX(0, items_count - ?),
-              asking_subtotal = MAX(0, asking_subtotal - ?),
-              total_discount = MAX(0, total_discount - ?),
-              grand_total = MAX(0, grand_total - ?),
-              total_cost = MAX(0, total_cost - ?),
-              gross_profit = MAX(0, grand_total - ?) - MAX(0, total_cost - ?),
-              cash_paid = CASE WHEN cash_paid >= ? THEN cash_paid - ? ELSE cash_paid END,
-              status = ?
-          WHERE id = ? AND shop_id = ?
-        `).run(
-          retQty, askReduced, discReduced, refundAmount, costReduced,
-          refundAmount, costReduced, refundAmount, refundAmount, nextStatus, saleId, shopId
-        );
-
-        logAudit(shopId, 'ITEM_RETURN', 'WARN', actorName, sale.receipt_no, `Returned ${retQty}x ${line.title} (${line.sku}) on ${sale.receipt_no} • Refund: ${refundAmount}`, { saleId, sku: line.sku, refundAmount });
-        db.exec('COMMIT');
-      } catch (err) {
-        db.exec('ROLLBACK');
-        return sendJson(res, 400, { ok: false, error: err.message });
-      }
-
-      broadcastEvent(shopId, 'sale_refunded', { saleId, receipt_no: sale.receipt_no });
-      return sendJson(res, 200, { ok: true, sale: getSaleWithItems(shopId, saleId) });
-    }
-
-    // 8B. Full Receipt Refund & Restock
-    const refundMatch = pathname.match(/^\/api\/sales\/(\d+)\/refund$/);
-    if (method === 'POST' && refundMatch) {
-      const saleId = Number(refundMatch[1]);
-      const sale = getSaleWithItems(shopId, saleId);
-      if (!sale) return sendJson(res, 404, { ok: false, error: 'Sale not found' });
-      if (sale.status === 'REFUNDED') return sendJson(res, 400, { ok: false, error: 'Receipt already refunded' });
-
-      const body = await readJsonBody(req);
-      const restockItems = body.restock !== false;
-
-      db.exec('BEGIN');
-      try {
-        db.prepare(`UPDATE sales SET status = 'REFUNDED', notes = notes || ' [REFUNDED]' WHERE id = ? AND shop_id = ?`).run(saleId, shopId);
-
-        if (restockItems) {
-          const restockStmt = db.prepare(`
-            UPDATE items
-            SET qty_available = qty_available + ?, qty_sold = MAX(0, qty_sold - ?), status = 'available', sold_at = NULL
-            WHERE id = ? AND shop_id = ?
-          `);
-          for (const ln of sale.items) {
-            const unreturned = Math.max(0, Number(ln.qty) - Number(ln.qty_returned || 0));
-            if (ln.item_id && unreturned > 0) {
-              restockStmt.run(unreturned, unreturned, ln.item_id, shopId);
-            }
+        let net = 0, cost = 0, ask = 0, count = 0, lineDiscount = 0;
+        for (const line of sale.items) {
+          const left = line.qty - line.qty_returned;
+          if (!left || (!full && line.id !== Number(body.sale_item_id))) continue;
+          const n = full ? left : Number(body.return_qty ?? 1);
+          if (!Number.isSafeInteger(n) || n <= 0 || n > left) throw new Error('Invalid return quantity.');
+          const value = round2(line.line_total * n / left);
+          const unitCost = round2(line.line_cost * n / left);
+          count += n;
+          net += value;
+          cost += unitCost;
+          ask += line.asking_price * n;
+          lineDiscount += Math.max(0,line.asking_price-line.sold_price) * n;
+          db.prepare(`UPDATE sale_items SET qty_returned=qty_returned+?, line_total=?, line_cost=?, line_profit=? WHERE id=?`)
+            .run(n,round2(line.line_total-value),round2(line.line_cost-unitCost),round2(line.line_total-value-line.line_cost+unitCost),line.id);
+          if (line.item_id && (!full || body.restock !== false)) {
+            db.prepare(`UPDATE items SET qty_available=qty_available+?, qty_sold=MAX(0,qty_sold-?), status='available',sold_at=NULL WHERE id=? AND shop_id=?`)
+              .run(n,n,line.item_id,shopId);
           }
         }
-
-        if (sale.customer_id && Number(sale.udhaar_amount) > 0) {
-          db.prepare(`
-            UPDATE customers
-            SET credit_balance = MAX(0, credit_balance - ?), total_spent = MAX(0, total_spent - ?), updated_at = ?
-            WHERE id = ? AND shop_id = ?
-          `).run(sale.udhaar_amount, sale.grand_total, formatLocalDateTime(), sale.customer_id, shopId);
+        if (!count) throw new Error('No units left to return.');
+        const done = count === sale.items_count;
+        const tax = done ? sale.tax_amount : Math.min(sale.tax_amount,round2(sale.tax_amount * net / Math.max(0.01,sale.grand_total-sale.tax_amount)));
+        const amount = done ? sale.grand_total : round2(net+tax);
+        const cust = sale.customer_id && db.prepare('SELECT * FROM customers WHERE id=? AND shop_id=?').get(sale.customer_id,shopId);
+        const creditPart = Math.min(amount,sale.udhaar_amount);
+        const credit = round2(Math.min(creditPart,cust?.credit_balance || 0));
+        const cashPart = round2(Math.min(amount-creditPart,sale.cash_paid));
+        const digital = round2(amount-creditPart-cashPart);
+        const cash = round2(cashPart+creditPart-credit);
+        if (digital > round2(sale.digital_paid)) throw new Error('Receipt needs manual reconciliation.');
+        if (cust) {
+          db.prepare(`UPDATE customers SET credit_balance=MAX(0,round(credit_balance-?,2)),total_spent=MAX(0,round(total_spent-?,2)),updated_at=? WHERE id=? AND shop_id=?`)
+            .run(credit,amount,formatLocalDateTime(),cust.id,shopId);
+          if (credit > 0) db.prepare(`INSERT INTO khata_transactions(shop_id,customer_id,sale_id,type,amount,payment_method,notes,created_at)
+              VALUES(?,?,?,'CREDIT_RETURN',?,'UDHAAR',?,?)`).run(shopId,cust.id,saleId,credit,'Return '+sale.receipt_no,formatLocalDateTime());
         }
-
-        logAudit(shopId, 'SALE_RETURN', 'ALERT', actorName, sale.receipt_no, `Full refund on Receipt ${sale.receipt_no} (${sale.grand_total})`, { saleId });
+        const remaining = round2(sale.grand_total-amount);
+        const newTax = round2(sale.tax_amount-tax);
+        const newCost = done ? 0 : round2(sale.total_cost-cost);
+        const discounts = done ? 0 : Math.max(0,round2(sale.total_discount-ask+net));
+        const itemsOff = Math.min(discounts,Math.max(0,round2(sale.item_discount_total-lineDiscount)));
+        db.prepare(`UPDATE sales SET items_count=?,asking_subtotal=?,total_discount=?,item_discount_total=?,bill_discount=?,
+          grand_total=?,tax_amount=?,total_cost=?,gross_profit=?,cash_paid=?,digital_paid=?,udhaar_amount=?,cash_tendered=?,change_returned=0,status=?
+          WHERE id=? AND shop_id=?`).run(sale.items_count-count,done?0:round2(sale.asking_subtotal-ask),discounts,itemsOff,round2(discounts-itemsOff),
+          remaining,newTax,newCost,round2(remaining-newTax-newCost),round2(sale.cash_paid-cashPart),round2(sale.digital_paid-digital),
+          round2(sale.udhaar_amount-creditPart),round2(sale.cash_paid-cashPart),done?'REFUNDED':'PARTIAL_RETURN',saleId,shopId);
+        const note = count+' returned on '+sale.receipt_no+' • Cash '+cash+' • Digital '+digital+' • Credit reduced '+credit;
+        refund = { amount,cash,digital,credit,note };
+        db.prepare('INSERT INTO sale_returns(shop_id,sale_id,created_at,amount,cash,digital,credit,cash_from_sale,note) VALUES(?,?,?,?,?,?,?,?,?)')
+          .run(shopId,saleId,formatLocalDateTime(),amount,cash,digital,credit,cashPart,note);
+        logAudit(shopId,full?'SALE_RETURN':'ITEM_RETURN','WARN',actorName,sale.receipt_no,note,refund);
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
-        return sendJson(res, 400, { ok: false, error: err.message });
+        return sendJson(res,400,{ok:false,error:err.message});
       }
-
-      broadcastEvent(shopId, 'sale_refunded', { saleId, receipt_no: sale.receipt_no });
-      return sendJson(res, 200, { ok: true, sale: getSaleWithItems(shopId, saleId) });
+      broadcastEvent(shopId,'sale_refunded');
+      return sendJson(res,200,{ok:true,sale:getSaleWithItems(shopId,saleId),refund});
     }
 
-    // 9. Expenses API
     if (pathname === '/api/expenses') {
       if (method === 'GET') {
         const rows = plainAll(db.prepare('SELECT * FROM expenses WHERE shop_id = ? ORDER BY expense_date DESC, id DESC LIMIT 100').all(shopId));
@@ -1251,7 +1264,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (method === 'POST') {
         const body = await readJsonBody(req);
-        const amount = Math.max(0, Number(body.amount || 0));
+        if (!validMoney(body.amount)) return sendJson(res,400,{ok:false,error:'Enter a valid amount.'});
+        const amount = Number(body.amount);
         if (amount <= 0) return sendJson(res, 400, { ok: false, error: 'Expense amount must be > 0' });
         const expDate = body.expense_date || formatLocalDate();
 
@@ -1283,6 +1297,7 @@ const server = http.createServer(async (req, res) => {
       const existing = plain(db.prepare('SELECT * FROM expenses WHERE id = ? AND shop_id = ?').get(id, shopId));
       if (existing) {
         db.prepare('DELETE FROM expenses WHERE id = ? AND shop_id = ?').run(id, shopId);
+        broadcastEvent(shopId, 'expenses_updated');
         logAudit(shopId, 'EXPENSE_DELETE', 'WARN', actorName, `EXP-${id}`, `Deleted expense: ${existing.title} (${existing.amount})`, existing);
       }
       return sendJson(res, 200, { ok: true });
@@ -1295,7 +1310,8 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'Customer name is required' });
       }
       const nowTs = formatLocalDateTime();
-      const openingCredit = Math.max(0, Number(body.opening_credit || 0));
+      if (!validMoney(body.opening_credit||0)) return sendJson(res,400,{ok:false,error:'Check the starting balance.'});
+      const openingCredit = Number(body.opening_credit||0);
       const r = db.prepare(`
         INSERT INTO customers (shop_id, name, phone, notes, total_spent, credit_balance, visits_count, created_at, updated_at)
         VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
@@ -1308,17 +1324,19 @@ const server = http.createServer(async (req, res) => {
         `).run(shopId, cid, openingCredit, nowTs);
       }
       const customer = plain(db.prepare('SELECT * FROM customers WHERE id = ?').get(cid));
+      broadcastEvent(shopId, 'customers_updated');
       return sendJson(res, 201, { ok: true, customer });
     }
 
     const custPayMatch = pathname.match(/^\/api\/customers\/(\d+)\/payment$/);
     if (method === 'POST' && custPayMatch) {
       const cid = Number(custPayMatch[1]);
+      const body = await readJsonBody(req);
       const cust = plain(db.prepare('SELECT * FROM customers WHERE id = ? AND shop_id = ?').get(cid, shopId));
       if (!cust) return sendJson(res, 404, { ok: false, error: 'Customer not found' });
 
-      const body = await readJsonBody(req);
-      const amount = Math.max(0, Number(body.amount || 0));
+      const amount = Number(body.amount);
+      if (!validMoney(amount) || amount > round2(cust.credit_balance)) return sendJson(res,400,{ok:false,error:'Payment must be within the outstanding balance.'});
       if (amount <= 0) return sendJson(res, 400, { ok: false, error: 'Amount must be > 0' });
       const payMethod = (body.payment_method || 'CASH').toUpperCase();
       const nowTs = formatLocalDateTime();
@@ -1340,6 +1358,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const updated = plain(db.prepare('SELECT * FROM customers WHERE id = ?').get(cid));
+      broadcastEvent(shopId, 'customers_updated');
       return sendJson(res, 200, { ok: true, customer: updated });
     }
 
@@ -1358,6 +1377,8 @@ const server = http.createServer(async (req, res) => {
       const period = parsedUrl.searchParams.get('period') || 'daily';
       const customStart = parsedUrl.searchParams.get('start') || '';
       const customEnd = parsedUrl.searchParams.get('end') || '';
+      if (period==='custom' && (!Number.isFinite(Date.parse(customStart)) || !Number.isFinite(Date.parse(customEnd)) || customStart>customEnd))
+        return sendJson(res,400,{ok:false,error:'Choose a valid date range.'});
       const { startDate, endDate, prevStartDate, prevEndDate } = resolvePeriodDates(period, customStart, customEnd);
 
       const currentReport = computeAuditReport(shopId, startDate, endDate);
@@ -1384,13 +1405,14 @@ const server = http.createServer(async (req, res) => {
       const d = report.payments_and_drawer;
       const expectedCash = Number(d.expected_cash_in_drawer || 0);
       const countedCash = Number(body.counted_cash ?? expectedCash);
+      if (!validMoney(countedCash)) return sendJson(res,400,{ok:false,error:'Enter the counted drawer cash.'});
       const variance = Math.round((countedCash - expectedCash) * 100) / 100;
 
       const r = db.prepare(`
         INSERT INTO day_closures (
           shop_id, closure_date, opening_cash, cash_sales, khata_cash_in, cash_expenses, cash_refunds,
           expected_cash, counted_cash, variance, digital_total, net_revenue, net_profit, closed_by, notes, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         shopId,
         today,
@@ -1398,6 +1420,7 @@ const server = http.createServer(async (req, res) => {
         d.cash_sales_collected,
         d.khata_cash_recovered,
         d.cash_expenses_paid,
+        d.cash_refunds,
         expectedCash,
         countedCash,
         variance,
@@ -1420,6 +1443,7 @@ const server = http.createServer(async (req, res) => {
         closure
       );
       performAutoDailyBackup(shopId);
+      broadcastEvent(shopId, 'day_closed');
       return sendJson(res, 201, { ok: true, closure, report, settings: getSettings(shopId) });
     }
 
@@ -1427,6 +1451,8 @@ const server = http.createServer(async (req, res) => {
     if (method === 'PUT' && pathname === '/api/settings') {
       if (!requireOwnerOrManager(auth, res)) return;
       const body = await readJsonBody(req);
+      if (body.tax_rate_pct != null && (!validMoney(body.tax_rate_pct) || Number(body.tax_rate_pct)>100)) return sendJson(res,400,{ok:false,error:'Check the tax rate.'});
+      if(body.low_stock_threshold!=null && (!Number.isInteger(Number(body.low_stock_threshold))||Number(body.low_stock_threshold)<1||Number(body.low_stock_threshold)>999))return sendJson(res,400,{ok:false,error:'Choose a stock threshold from 1 to 999.'});
       const updated = updateSettings(shopId, body, actorName);
       broadcastEvent(shopId, 'settings_updated', { settings: updated });
       return sendJson(res, 200, { ok: true, settings: updated });
@@ -1439,6 +1465,7 @@ const server = http.createServer(async (req, res) => {
       const safeSlug = String(auth.shop.shop_name || 'landa_shop').replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase();
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control':'no-store',
         'Content-Disposition': `attachment; filename="${safeSlug}_backup_${formatLocalDate()}.json"`
       });
       res.end(JSON.stringify(backup, null, 2));
@@ -1449,18 +1476,25 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && pathname === '/api/restore') {
       if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can restore database backups' });
       const snap = await readJsonBody(req, 60 * 1024 * 1024);
-      if (!snap || typeof snap !== 'object' || (!Array.isArray(snap.items) && !snap.settings)) {
+      if (!snap?.settings || typeof snap.settings !== 'object' || !String(snap.app||'').startsWith('Rafi Shop POS') ||
+          !['categories','items','lots','sales','sale_items','expenses','customers','khata_transactions','day_closures','media_files','audit_logs'].every(k=>Array.isArray(snap[k]))) {
         return sendJson(res, 400, { ok: false, error: 'Invalid Rafi POS backup JSON file' });
       }
 
       db.exec('BEGIN');
       try {
-        db.exec('PRAGMA foreign_keys = OFF;');
-        const oldSales = plainAll(db.prepare('SELECT id FROM sales WHERE shop_id = ?').all(shopId));
-        if (oldSales.length > 0) {
-          const ph = oldSales.map(() => '?').join(',');
-          db.prepare(`DELETE FROM sale_items WHERE sale_id IN (${ph})`).run(...oldSales.map((s) => s.id));
+        const importedMedia = new Map();
+        for (const mf of snap.media_files) {
+          const ext = path.extname(mf.filename).toLowerCase();
+          if (!['.jpg','.png','.webp','.gif','.svg'].includes(ext)) throw new Error('Unsupported media');
+          const fn = 'import_s' + shopId + '_' + crypto.randomUUID() + ext;
+          importedMedia.set('/uploads/' + mf.filename, '/uploads/' + fn);
+          mf.filename = fn;
         }
+        for (const row of [...snap.items,...snap.sale_items]) row.image_url = importedMedia.get(row.image_url) || row.image_url;
+        db.prepare('DELETE FROM media_files WHERE shop_id=?').run(shopId);
+        db.prepare('DELETE FROM checkout_requests WHERE shop_id=?').run(shopId);
+        db.prepare('DELETE FROM sale_items WHERE sale_id IN (SELECT id FROM sales WHERE shop_id=?)').run(shopId);
         db.prepare('DELETE FROM khata_transactions WHERE shop_id = ?').run(shopId);
         db.prepare('DELETE FROM sales WHERE shop_id = ?').run(shopId);
         db.prepare('DELETE FROM items WHERE shop_id = ?').run(shopId);
@@ -1471,6 +1505,7 @@ const server = http.createServer(async (req, res) => {
 
         if (snap.settings && typeof snap.settings === 'object') {
           // Keep current registered shop_name unless explicitly restoring
+          delete snap.settings.owner_pin;
           const mergedSettings = { ...snap.settings, shop_name: snap.settings.shop_name || auth.shop.shop_name };
           const sStmt = db.prepare('INSERT OR REPLACE INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?)');
           for (const [k, v] of Object.entries(mergedSettings)) sStmt.run(shopId, k, String(v));
@@ -1519,7 +1554,7 @@ const server = http.createServer(async (req, res) => {
           const saStmt = db.prepare(`INSERT INTO sales (shop_id, receipt_no, customer_id, customer_name, customer_phone, cashier_name, items_count, asking_subtotal, item_discount_total, bill_discount, total_discount, tax_amount, grand_total, total_cost, gross_profit, payment_method, cash_paid, digital_paid, digital_channel, digital_ref, udhaar_amount, cash_tendered, change_returned, status, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
           for (const s of snap.sales) {
             const mappedCust = s.customer_id ? (custIdMap[s.customer_id] || null) : null;
-            const r = saStmt.run(shopId, s.receipt_no, mappedCust, s.customer_name || 'Walk-in', s.customer_phone || '', s.cashier_name || actorName, s.items_count || 1, s.asking_subtotal || 0, s.item_discount_total || 0, s.bill_discount || 0, s.total_discount || 0, s.tax_amount || 0, s.grand_total || 0, s.total_cost || 0, s.gross_profit || 0, s.payment_method || 'CASH', s.cash_paid || 0, s.digital_paid || 0, s.digital_channel || '', s.digital_ref || '', s.udhaar_amount || 0, s.cash_tendered || 0, s.change_returned || 0, s.status || 'COMPLETED', s.notes || '', s.created_at || formatLocalDateTime());
+            const r = saStmt.run(shopId, s.receipt_no, mappedCust, s.customer_name || 'Walk-in', s.customer_phone || '', s.cashier_name || actorName, s.items_count ?? 1, s.asking_subtotal || 0, s.item_discount_total || 0, s.bill_discount || 0, s.total_discount || 0, s.tax_amount || 0, s.grand_total || 0, s.total_cost || 0, s.gross_profit || 0, s.payment_method || 'CASH', s.cash_paid || 0, s.digital_paid || 0, s.digital_channel || '', s.digital_ref || '', s.udhaar_amount || 0, s.cash_tendered || 0, s.change_returned || 0, s.status || 'COMPLETED', s.notes || '', s.created_at || formatLocalDateTime());
             saleIdMap[s.id] = Number(r.lastInsertRowid);
           }
         }
@@ -1528,7 +1563,7 @@ const server = http.createServer(async (req, res) => {
           const siStmt = db.prepare(`INSERT INTO sale_items (sale_id, item_id, sku, title, category, image_url, qty, qty_returned, asking_price, sold_price, discount_amount, cost_price, line_total, line_cost, line_profit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
           for (const si of snap.sale_items) {
             const mappedSale = saleIdMap[si.sale_id];
-            if (!mappedSale) continue;
+            if (!mappedSale) throw new Error('Receipt missing from backup');
             const mappedItem = si.item_id ? (itemIdMap[si.item_id] || null) : null;
             siStmt.run(mappedSale, mappedItem, si.sku, si.title, si.category || 'Mixed', si.image_url || '', si.qty || 1, si.qty_returned || 0, si.asking_price || 0, si.sold_price || 0, si.discount_amount || 0, si.cost_price || 0, si.line_total || 0, si.line_cost || 0, si.line_profit || 0);
           }
@@ -1545,7 +1580,7 @@ const server = http.createServer(async (req, res) => {
           const ktStmt = db.prepare(`INSERT INTO khata_transactions (shop_id, customer_id, sale_id, type, amount, payment_method, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
           for (const kt of snap.khata_transactions) {
             const mappedCust = custIdMap[kt.customer_id];
-            if (!mappedCust) continue;
+            if (!mappedCust) throw new Error('Customer missing from backup');
             const mappedSale = kt.sale_id ? (saleIdMap[kt.sale_id] || null) : null;
             ktStmt.run(shopId, mappedCust, mappedSale, kt.type, kt.amount || 0, kt.payment_method || 'CASH', kt.notes || '', kt.created_at || formatLocalDateTime());
           }
@@ -1555,18 +1590,23 @@ const server = http.createServer(async (req, res) => {
           const mStmt = db.prepare(`INSERT OR REPLACE INTO media_files (filename, shop_id, mime_type, data_b64, created_at) VALUES (?, ?, ?, ?, ?)`);
           for (const mf of snap.media_files) {
             mStmt.run(mf.filename, shopId, mf.mime_type || 'image/jpeg', mf.data_b64, mf.created_at || formatLocalDateTime());
-            try {
-              fs.writeFileSync(path.join(UPLOADS_DIR, path.basename(mf.filename)), Buffer.from(mf.data_b64, 'base64'));
-            } catch {}
           }
         }
-
-        db.exec('PRAGMA foreign_keys = ON;');
+        const fields = ['closure_date','opening_cash','cash_sales','khata_cash_in','cash_expenses','cash_refunds','expected_cash','counted_cash','variance','digital_total','net_revenue','net_profit','closed_by','notes','created_at'];
+        const close = db.prepare(`INSERT INTO day_closures(shop_id,${fields.join(',')}) VALUES(?,${fields.map(()=>'?').join(',')})`);
+        for (const row of snap.day_closures) close.run(shopId,...fields.map(k=>row[k] ?? null));
+        for (const row of snap.sale_returns || []) {
+          db.prepare('INSERT INTO sale_returns(shop_id,sale_id,created_at,amount,cash,digital,credit,cash_from_sale,note) VALUES(?,?,?,?,?,?,?,?,?)')
+            .run(shopId,saleIdMap[row.sale_id],row.created_at,row.amount,row.cash,row.digital,row.credit,row.cash_from_sale,row.note);
+        }
+        const log = db.prepare(`INSERT INTO audit_logs (shop_id,event_type,severity,actor,entity_ref,summary,details_json,created_at)
+          SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM audit_logs WHERE shop_id=? AND event_type=? AND created_at=? AND summary=?)`);
+        for (const row of [...snap.audit_logs].reverse()) log.run(shopId,row.event_type,row.severity,row.actor,row.entity_ref,row.summary,
+          row.event_type==='SETTINGS_UPDATE' ? '{}' : row.details_json,row.created_at,shopId,row.event_type,row.created_at,row.summary);
         logAudit(shopId, 'CLOUD_RESTORE', 'WARN', actorName, 'BACKUP-IMPORT', `Restored shop backup (${(snap.items || []).length} items, ${(snap.sales || []).length} sales)`, {});
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
-        db.exec('PRAGMA foreign_keys = ON;');
         return sendJson(res, 400, { ok: false, error: `Restore failed: ${err.message}` });
       }
 
@@ -1579,11 +1619,8 @@ const server = http.createServer(async (req, res) => {
       if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can reset shop data' });
       db.exec('BEGIN');
       try {
-        const oldSales = plainAll(db.prepare('SELECT id FROM sales WHERE shop_id = ?').all(shopId));
-        if (oldSales.length > 0) {
-          const ph = oldSales.map(() => '?').join(',');
-          db.prepare(`DELETE FROM sale_items WHERE sale_id IN (${ph})`).run(...oldSales.map((s) => s.id));
-        }
+        db.prepare('DELETE FROM checkout_requests WHERE shop_id=?').run(shopId);
+        db.prepare('DELETE FROM sale_items WHERE sale_id IN (SELECT id FROM sales WHERE shop_id=?)').run(shopId);
         db.prepare('DELETE FROM khata_transactions WHERE shop_id = ?').run(shopId);
         db.prepare('DELETE FROM sales WHERE shop_id = ?').run(shopId);
         db.prepare('DELETE FROM items WHERE shop_id = ?').run(shopId);
@@ -1591,6 +1628,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM expenses WHERE shop_id = ?').run(shopId);
         db.prepare('DELETE FROM customers WHERE shop_id = ?').run(shopId);
         db.prepare('DELETE FROM day_closures WHERE shop_id = ?').run(shopId);
+        db.prepare('DELETE FROM media_files WHERE shop_id=?').run(shopId);
         logAudit(shopId, 'FRESH_RESET', 'WARN', actorName, 'SHOP-RESET', 'Cleared records for fresh live shop operation', {});
         db.exec('COMMIT');
       } catch (err) {
@@ -1611,7 +1649,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   const lan = getLanUrls(PORT);
   console.log(`\n========================================================`);
-  console.log(`  RAFI SHOP POS, AUTH, MINI-SLIP PRINTER & AUTO-AUDIT v3.5`);
+  console.log(`  Rafi Shop POS 4.0`);
   console.log(`  Counter PC URL : http://localhost:${PORT}`);
   if (lan.length > 0) {
     console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);

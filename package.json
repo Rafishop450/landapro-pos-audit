@@ -1,10 +1,11 @@
 {
   "name": "rafi-shop-pos",
-  "version": "2.0.0",
+  "version": "4.0.0",
   "description": "Rafi Shop POS, Snap & Price, 58mm/80mm Mini Thermal Slip Printer & Automated Daily/Weekly/Monthly Audit OS",
   "main": "server.js",
   "scripts": {
-    "start": "node --no-warnings server.js"
+    "start": "node --no-warnings server.js",
+    "test": "node --test pos.test.js"
   },
   "engines": {
     "node": ">=22.5.0"

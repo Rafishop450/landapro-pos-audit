@@ -1,5 +1,5 @@
 // ============================================================================
-// RAFI SHOP POS v3.5 — REAL-TIME ANIMATED UI, HOLOGRAPHIC STAGE & AUTO-AUDIT
+// Rafi Shop POS 4.0
 // ============================================================================
 
 const State = {
@@ -19,7 +19,7 @@ const State = {
   currentAuditData: null,
   currentAuditPeriod: 'daily',
 
-  theme: localStorage.getItem('landa_theme') || 'dark',
+  theme: localStorage.getItem('landa_theme') || 'light',
   soundEnabled: localStorage.getItem('landa_sound') !== 'false',
   staffLocked: false,
 
@@ -63,86 +63,12 @@ function initRealtimeVisualEngine() {
   const tickClock = () => {
     if (clockEl) {
       const now = new Date();
-      clockEl.textContent = now.toTimeString().slice(0, 8);
+      clockEl.textContent = now.toLocaleTimeString('en-GB',{timeZone:'Asia/Karachi'});
     }
   };
   tickClock();
   setInterval(tickClock, 1000);
 
-  // 2. Cursor-Tracking Specular Spotlight on Cards
-  document.addEventListener('pointermove', (e) => {
-    const card = e.target.closest('.spotlight-card, .product-card, .kpi-card');
-    if (card) {
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-      card.style.setProperty('--my', `${e.clientY - rect.top}px`);
-    }
-
-    // 3. Subtle 3D Parallax Tilt on Auth Visual Stage
-    const stage = document.getElementById('auth-visual-stage');
-    const center = document.getElementById('stage-3d-parallax');
-    if (stage && center && !State.authenticated && window.innerWidth > 920) {
-      const r = stage.getBoundingClientRect();
-      if (r.width > 0) {
-        const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
-        const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
-        center.style.transform = `rotateY(${(nx * 5).toFixed(2)}deg) rotateX(${(-ny * 5).toFixed(2)}deg)`;
-      }
-    }
-  });
-
-  // 4. Subtle Live Holographic Telemetry Ticker on Auth Stage
-  const holoCounter = document.getElementById('holo-live-counter');
-  let holoVal = 148500;
-  setInterval(() => {
-    if (!State.authenticated && holoCounter && !document.hidden) {
-      holoVal += Math.floor(150 + Math.random() * 650);
-      if (holoVal > 295000) holoVal = 142000;
-      holoCounter.textContent = `Rs. ${holoVal.toLocaleString()}`;
-    }
-  }, 2800);
-
-  // 5. GPU-Friendly Floating Ambient Aurora Orbs Canvas
-  const canvas = document.getElementById('ambient-bg-canvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  let w = 0, h = 0;
-  const resize = () => {
-    w = canvas.width = window.innerWidth;
-    h = canvas.height = window.innerHeight;
-  };
-  resize();
-  window.addEventListener('resize', resize);
-
-  const orbs = [
-    { x: 0.18, y: 0.22, vx: 0.00022, vy: 0.00018, r: 290, cDark: 'rgba(16, 185, 129, 0.09)', cLight: 'rgba(16, 185, 129, 0.07)' },
-    { x: 0.82, y: 0.26, vx: -0.00019, vy: 0.00024, r: 330, cDark: 'rgba(56, 189, 248, 0.09)', cLight: 'rgba(37, 99, 235, 0.07)' },
-    { x: 0.52, y: 0.8, vx: 0.00017, vy: -0.0002, r: 310, cDark: 'rgba(99, 102, 241, 0.08)', cLight: 'rgba(139, 92, 246, 0.06)' }
-  ];
-
-  function drawFrame() {
-    if (!document.hidden) {
-      ctx.clearRect(0, 0, w, h);
-      const isLight = State.theme === 'light';
-      for (const o of orbs) {
-        o.x += o.vx;
-        o.y += o.vy;
-        if (o.x < 0.08 || o.x > 0.92) o.vx *= -1;
-        if (o.y < 0.08 || o.y > 0.92) o.vy *= -1;
-        const cx = o.x * w;
-        const cy = o.y * h;
-        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, o.r);
-        grad.addColorStop(0, isLight ? o.cLight : o.cDark);
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, o.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    requestAnimationFrame(drawFrame);
-  }
-  requestAnimationFrame(drawFrame);
 }
 
 function hydrateStaticIcons() {
@@ -165,13 +91,13 @@ function curSym() {
 }
 
 function money(val) {
-  const n = Math.round(Number(val || 0));
+  const n = cents(val || 0);
   if (n < 0) return `-${curSym()} ${Math.abs(n).toLocaleString()}`;
   return `${curSym()} ${n.toLocaleString()}`;
 }
 
 function signedMoney(val) {
-  const n = Math.round(Number(val || 0));
+  const n = cents(val || 0);
   if (n > 0) return `+${curSym()} ${n.toLocaleString()}`;
   if (n < 0) return `-${curSym()} ${Math.abs(n).toLocaleString()}`;
   return `${curSym()} 0`;
@@ -195,7 +121,11 @@ function getCategoryMeta(catName) {
 }
 
 function showToast(msg, borderColor = '#10b981') {
+  if (!State.authenticated && borderColor !== '#10b981') {
+    $('login-error').textContent=msg; $('login-error').hidden=false; return;
+  }
   const wrap = document.getElementById('toast-container');
+  wrap.replaceChildren();
   const el = document.createElement('div');
   el.className = 'toast';
   el.style.borderLeftColor = borderColor;
@@ -220,6 +150,7 @@ async function api(url, method = 'GET', body = null) {
   }
   const res = await fetch(url, opts);
   const data = await res.json();
+  if (res.ok && method!=='GET' && !url.startsWith('/api/auth/')) copySoon();
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
     showAuthPortal('login', true);
     throw new Error(data.error || 'Session expired — please sign in again');
@@ -242,23 +173,32 @@ function switchAuthTab(mode) {
   document.getElementById('form-auth-register').style.display = mode === 'register' ? 'flex' : 'none';
   document.getElementById('form-auth-recover').style.display = mode === 'recover' ? 'flex' : 'none';
 
+  $('login-error').hidden=true;
+  document.querySelector('.sample-paper').hidden=mode!=='register';
   const h = document.getElementById('auth-heading');
   const sh = document.getElementById('auth-subheading');
   if (mode === 'register') {
-    h.textContent = 'Create Your Shop Account';
-    sh.textContent = 'Enter your Shop Name and Owner credentials to launch your workspace.';
+    h.textContent = 'Set up your shop';
+    sh.textContent = 'Your shop name appears on every receipt.';
     setTimeout(() => document.getElementById('reg-shop-name')?.focus(), 50);
   } else if (mode === 'recover') {
     h.textContent = 'Reset Forgotten Password';
-    sh.textContent = 'Verify your Security Recovery PIN to set a new password.';
+    sh.textContent = 'Use the recovery PIN you chose when creating your shop.';
+    $('rec-login-id').focus();
   } else {
-    h.textContent = 'Sign In to Your Shop';
-    sh.textContent = 'Access your POS terminal, thermal printer, and live audits.';
+    h.textContent = 'Welcome back';
+    sh.textContent = 'Sign in to open your shop and start selling.';
     setTimeout(() => document.getElementById('login-id')?.focus(), 50);
   }
 }
 
 function showAuthPortal(defaultMode = 'login', hasShops = true) {
+  if (State.authenticated) {
+    endRetailSession();
+    State.cart=[]; State.heldCarts=[]; State.snapQueue=[]; State.selectedTagIds.clear();
+    document.querySelectorAll('.modal-backdrop.open').forEach(m=>m.classList.remove('open'));
+    switchTab('pos');
+  }
   State.authenticated = false;
   closeMobileCartSheet();
   syncMobileCartFab();
@@ -274,6 +214,7 @@ function showAuthPortal(defaultMode = 'login', hasShops = true) {
 
 function enterAuthenticatedApp() {
   State.authenticated = true;
+  State.freshEntry = true;
   document.getElementById('auth-portal').style.display = 'none';
   document.getElementById('app-shell').style.display = 'block';
   syncMobileCartFab();
@@ -330,6 +271,7 @@ function bindAuthPortalControls() {
 
   document.getElementById('form-auth-register').addEventListener('submit', async (e) => {
     e.preventDefault();
+    $('login-error').hidden=true;
     const shopName = document.getElementById('reg-shop-name').value.trim();
     const pw = document.getElementById('reg-password').value;
     const pw2 = document.getElementById('reg-password-confirm').value;
@@ -366,6 +308,7 @@ function bindAuthPortalControls() {
 
   document.getElementById('form-auth-login').addEventListener('submit', async (e) => {
     e.preventDefault();
+    $('login-error').hidden=true;
     try {
       const res = await api('/api/auth/login', 'POST', {
         login_id: document.getElementById('login-id').value.trim(),
@@ -403,7 +346,10 @@ function bindAuthPortalControls() {
   });
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
-    try { await api('/api/auth/logout', 'POST'); } catch {}
+    if(State.busy) return;
+    if((State.heldCarts.length || State.cart.length) && !confirm('Signing out clears all held and unfinished sales in this tab. Continue?'))return;
+    try { await api('/api/auth/logout', 'POST'); }
+    catch { showToast('Sign-out failed. Connect and try again.','#ca4036'); return; }
     State.cart = [];
     State.user = null;
     State.shop = null;
@@ -428,6 +374,7 @@ function applyThemeAndHeaderIcons() {
   lockBtn.classList.toggle('locked', State.staffLocked);
 
   const restricted = isRestrictedView();
+  if(restricted) $('daily-hub').replaceChildren();
   document.querySelectorAll('.owner-only-tab').forEach((t) => {
     t.style.display = restricted ? 'none' : 'inline-flex';
   });
@@ -439,7 +386,7 @@ function applyThemeAndHeaderIcons() {
 function bindTopUtilityControls() {
   window.addEventListener('online', () => {
     document.getElementById('net-live-dot').style.background = '#10b981';
-    document.getElementById('net-status-text').textContent = 'Live Sync';
+    syncState('Reconnecting');
   });
   window.addEventListener('offline', () => {
     document.getElementById('net-live-dot').style.background = '#ef4444';
@@ -449,7 +396,7 @@ function bindTopUtilityControls() {
   document.getElementById('btn-toggle-theme').addEventListener('click', () => {
     State.theme = State.theme === 'dark' ? 'light' : 'dark';
     applyThemeAndHeaderIcons();
-    showToast(State.theme === 'light' ? 'Daylight Studio Theme Active' : 'Obsidian Dark Luxe Theme Active');
+    showToast(State.theme === 'light' ? 'Light mode' : 'Dark mode');
   });
 
   document.getElementById('btn-toggle-sound').addEventListener('click', () => {
@@ -718,8 +665,22 @@ function processImageFileToCompressedDataUrl(fileOrBlob) {
 // BOOTSTRAP & LIVE REAL-TIME SYNC (SSE)
 // ============================================================================
 async function loadBootstrap() {
+  const seq = State.refreshSequence = (State.refreshSequence || 0)+1;
   const data = await api('/api/bootstrap');
-  State.user = data.user || State.user;
+  if (!State.authenticated || seq !== State.refreshSequence) return;
+  const first = State.freshEntry;
+  State.freshEntry = false;
+  const selected = ['cart-customer-select','pos-lot-filter','snap-default-lot','snap-default-cat','lot-category','ql-category'].map(id=>[$(id),$(id)?.value]);
+  State.today=data.today;
+  State.temporaryStorage=data.temporaryStorage;
+  State.closedToday=data.closedToday;
+  State.week=data.week||[];
+  if (!first && (State.shop?.id!==data.shop.id || State.user?.id!==data.user.id)) {
+    showAuthPortal('login',true);
+    showToast('The active shop changed in another tab. Please sign in again.','#bf493b');
+    return;
+  }
+  State.user = data.user;
   State.shop = data.shop || State.shop;
   State.settings = data.settings || {};
   State.categories = data.categories || [];
@@ -731,13 +692,17 @@ async function loadBootstrap() {
   State.recentSales = data.recentSales || [];
   State.expenses = data.expenses || [];
   State.todayAudit = data.todayAudit;
-  State.activeSlipWidth = State.settings.printer_width || '58mm';
+  if (!$('modal-slip').classList.contains('open')) State.activeSlipWidth = State.settings.printer_width || '58mm';
 
   applyThemeAndHeaderIcons();
   renderHeader();
   populateAllCategoryDropdowns();
   populateLotDropdowns();
   populateCustomerDropdown();
+  if (!first) for (const [el,v] of selected) {
+    if (el && Array.from(el.options).some(opt=>opt.value===v)) el.value=v;
+  }
+  if (first) startRetailSession();
   renderPosFilters();
   renderPosGrid();
   renderCart();
@@ -745,7 +710,10 @@ async function loadBootstrap() {
   renderOperationsTab();
   renderLotsTab();
   renderStaffAccountsTable();
-  populateSettingsForm();
+  if (first || !State.settingsEdited) populateSettingsForm();
+  renderToday();
+  if (first && !isRestrictedView()) switchTab('today');
+  if (isRestrictedView() && $('tab-today').classList.contains('active')) switchTab('pos');
 }
 
 function connectLiveEvents() {
@@ -753,25 +721,28 @@ function connectLiveEvents() {
     if (State.sseSource) State.sseSource.close();
     const es = new EventSource('/api/events');
     State.sseSource = es;
-    es.addEventListener('inventory_updated', () => loadBootstrap());
-    es.addEventListener('categories_updated', () => loadBootstrap());
-    es.addEventListener('sale_completed', () => {
-      loadBootstrap();
-      if (document.getElementById('tab-audit').classList.contains('active')) {
-        loadAuditReport(State.currentAuditPeriod);
-      }
-    });
-    es.addEventListener('sale_refunded', () => loadBootstrap());
-    es.addEventListener('expenses_updated', () => loadBootstrap());
-    es.addEventListener('lots_updated', () => loadBootstrap());
-    es.addEventListener('settings_updated', () => loadBootstrap());
+    let timer, disconnected=false;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer=setTimeout(async()=>{
+        if (!State.authenticated || es!==State.sseSource) return;
+        try {
+          await loadBootstrap();
+          if ($('tab-audit').classList.contains('active') && !isRestrictedView()) await loadAuditReport(State.currentAuditPeriod,$('audit-custom-start').value,$('audit-custom-end').value);
+          copySoon();
+        } catch(e) { syncState('Reconnect needed'); }
+      },280);
+    };
+    es.addEventListener('connected',()=>{ syncState('Live'); if(disconnected) refresh(); disconnected=false; });
+    es.onerror=()=>{ disconnected=true; syncState(navigator.onLine?'Reconnecting':'Offline'); };
+    ['inventory_updated','categories_updated','sale_completed','sale_refunded','expenses_updated','customers_updated','lots_updated','settings_updated','day_closed'].forEach(event=>es.addEventListener(event,refresh));
   } catch {}
 }
 
 function renderHeader() {
   const activeShopName = State.settings.shop_name || State.shop?.shop_name || 'RAFI SHOP';
   document.getElementById('top-shop-name').textContent = activeShopName;
-  document.getElementById('pos-counter-shop-heading').textContent = `${activeShopName} • POS`;
+  document.getElementById('pos-counter-shop-heading').textContent = 'Products';
   document.title = `${activeShopName} • Rafi POS`;
 
   if (State.user) {
@@ -801,7 +772,7 @@ function renderHeader() {
 // NAVIGATION & KEYBOARD SHORTCUTS
 // ============================================================================
 function switchTab(tabName) {
-  if (isRestrictedView() && ['audit', 'lots', 'settings'].includes(tabName)) {
+  if (isRestrictedView() && ['today', 'audit', 'lots', 'settings'].includes(tabName)) {
     showToast('Restricted to Shop Owner / Manager account', '#f59e0b');
     return;
   }
@@ -814,9 +785,13 @@ function switchTab(tabName) {
   });
 
   if (tabName !== 'pos') closeMobileCartSheet();
+  if (tabName==='today') renderToday();
+  if (tabName!=='snap' && State.cameraStream) stopCamera();
+  document.querySelectorAll('.nav-btn').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===tabName?'page':'false'));
+  window.scrollTo(0,0);
   syncMobileCartFab();
 
-  if (tabName === 'audit') loadAuditReport(State.currentAuditPeriod);
+  if (tabName === 'audit') loadAuditReport(State.currentAuditPeriod, $('audit-custom-start').value, $('audit-custom-end').value);
   else if (tabName === 'lots') refreshLotsAudit();
   else if (tabName === 'pos' && window.innerWidth > 860) document.getElementById('pos-search')?.focus();
 }
@@ -854,12 +829,17 @@ function bindNavigation() {
 
   window.addEventListener('keydown', (e) => {
     if (!State.authenticated) return;
+    if (e.repeat || State.busy) return;
+    if (document.querySelector('.modal-backdrop.open')) {
+      if (e.key==='Enter' && $('modal-slip').classList.contains('open') && !e.target.closest('button,input,select,a')) {e.preventDefault();$('btn-print-slip-now').click();}
+      return;
+    }
     if (e.key === 'F1') { e.preventDefault(); switchTab('pos'); }
     if (e.key === 'F2') { e.preventDefault(); switchTab('snap'); }
     if (e.key === 'F3') { e.preventDefault(); switchTab('audit'); }
     if (e.key === 'F4') {
       e.preventDefault();
-      if (State.cart.length > 0) completeSaleCheckout();
+      if ($('tab-pos').classList.contains('active') && State.cart.length > 0) completeSaleCheckout();
     }
     if (e.key === 'F8') {
       e.preventDefault();
@@ -894,8 +874,8 @@ function populateCustomerDropdown() {
 
 function renderPosFilters() {
   const avail = State.items.filter((i) => i.status === 'available' && Number(i.qty_available) > 0);
-  const catCounts = {};
-  const colorMap = {};
+  const catCounts = Object.create(null);
+  const colorMap = Object.create(null);
   for (const it of avail) {
     catCounts[it.category] = (catCounts[it.category] || 0) + Number(it.qty_available);
     if (it.color_name) {
@@ -920,6 +900,12 @@ function renderPosFilters() {
     }).join('') +
     `<button class="chip chip-custom-add" id="chip-pos-add-custom">${icon('plus', 13)} Custom</button>`;
 
+  $('all-categories').replaceChildren(...Array.from(catBar.querySelectorAll('[data-cat]'),btn=>btn.cloneNode(true)));
+  $('all-categories').querySelectorAll('[data-cat]').forEach(btn=>btn.onclick=()=>{
+    State.posCategory=btn.dataset.cat; $('extra-filters').open=false;renderPosFilters();renderPosGrid();
+  });
+  const active = catBar.querySelector('.active');
+  if(active) catBar.scrollLeft=Math.max(0,active.offsetLeft-catBar.offsetLeft-12);
   catBar.querySelectorAll('.chip[data-cat]').forEach((btn) => {
     btn.addEventListener('click', () => {
       State.posCategory = btn.dataset.cat;
@@ -981,8 +967,8 @@ function renderPosGrid() {
     grid.innerHTML = `
       <div style="grid-column:1/-1;text-align:center;padding:56px 20px;color:var(--text-muted);">
         <div style="width:54px;height:54px;border-radius:15px;background:rgba(56,189,248,0.12);color:#38bdf8;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;">${icon('bale', 26)}</div>
-        <div style="font-size:15px;font-weight:800;color:var(--text-main);">Rack is empty for this filter</div>
-        <div style="font-size:12.5px;margin-top:5px;">Use <strong>Snap &amp; Price (F2)</strong> or <strong>Loose / Per-KG (F8)</strong>.</div>
+        <div style="font-size:15px;font-weight:800;color:var(--text-main);">No matching products</div>
+        <div style="font-size:12.5px;margin-top:5px;">Add an item with <strong>Snap &amp; Price</strong> or try a <strong>Quick sale</strong>.</div>
       </div>`;
     return;
   }
@@ -997,7 +983,7 @@ function renderPosGrid() {
     const delayMs = Math.min(idx * 24, 320);
 
     return `
-      <div class="product-card spotlight-card ${isInCart ? 'in-cart' : ''}" data-itemid="${it.id}" style="animation-delay:${delayMs}ms;">
+      <div class="product-card spotlight-card ${isInCart ? 'in-cart' : ''}" role="button" tabindex="0" data-itemid="${it.id}" style="animation-delay:${delayMs}ms;">
         <div class="product-img-wrap">
           <img src="${esc(imgSrc)}" alt="${esc(it.title)}" loading="lazy" />
           <span class="sku-badge">${esc(it.sku)}</span>
@@ -1014,7 +1000,7 @@ function renderPosGrid() {
           </div>
           <div class="product-footer-row">
             <span class="product-price-text">${money(it.asking_price)}</span>
-            <span class="product-stock-pill">${it.qty_available > 1 ? `${it.qty_available} pcs` : esc(it.size_label || '1 pc')}</span>
+            <span class="product-stock-pill">${it.qty_available > 1 ? `${it.qty_available} pcs` : '1 pc'}</span>
           </div>
         </div>
       </div>
@@ -1022,6 +1008,7 @@ function renderPosGrid() {
   }).join('');
 
   grid.querySelectorAll('.product-card').forEach((card) => {
+    card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click();}};
     card.addEventListener('click', () => addItemToCart(Number(card.dataset.itemid)));
   });
 }
@@ -1064,7 +1051,7 @@ function renderCart() {
     wrap.innerHTML = `
       <div style="text-align:center;padding:30px 14px;color:var(--text-muted);font-size:12.5px;border:1px dashed var(--border);border-radius:12px;">
         <div style="color:#38bdf8;margin-bottom:6px;">${icon('pos', 24)}</div>
-        Tap any item card or scan barcode
+        Scan a barcode or select a product
       </div>`;
   } else {
     wrap.innerHTML = State.cart.map((c, idx) => {
@@ -1148,9 +1135,11 @@ function computeCartMath() {
   }
   const billDisc = Math.max(0, Math.min(soldSub, Number(document.getElementById('cart-bill-discount').value || 0)));
   const totalDisc = Math.max(0, askingSub - soldSub) + billDisc;
-  const grandTotal = Math.max(0, soldSub - billDisc);
-  const estProfit = grandTotal - totalCost;
-  return { totalQty, askingSub, soldSub, billDisc, totalDisc, grandTotal, totalCost, estProfit };
+  const base = Math.max(0,cents(soldSub-billDisc));
+  const tax = cents(base*Number(State.settings.tax_rate_pct||0)/100);
+  const grandTotal=cents(base+tax);
+  const estProfit = base - totalCost;
+  return { tax, totalQty, askingSub, soldSub, billDisc, totalDisc, grandTotal, totalCost, estProfit };
 }
 
 function updateCartTotals() {
@@ -1162,6 +1151,10 @@ function updateCartTotals() {
   document.getElementById('sum-est-profit').style.color = m.estProfit >= 0 ? '#38bdf8' : '#f87171';
   document.getElementById('sum-grand').textContent = money(m.grandTotal);
 
+  $('receipt-tax').hidden = !m.tax;
+  $('tax-amount').textContent=money(m.tax);
+  paymentStatus(m);
+  saveDraft();
   const tenderedRaw = Number(document.getElementById('cash-tendered-input').value || 0);
   const change = tenderedRaw > m.grandTotal ? tenderedRaw - m.grandTotal : 0;
   document.getElementById('cash-change-display').textContent = money(change);
@@ -1233,7 +1226,10 @@ function bindPosControls() {
       document.querySelectorAll('#pay-methods-grid .pay-btn').forEach((b) => b.classList.toggle('active', b === btn));
       document.getElementById('pay-cash-box').style.display = State.payMethod === 'CASH' ? 'flex' : 'none';
       document.getElementById('pay-digital-box').style.display = ['EASYPAISA', 'JAZZCASH', 'BANK'].includes(State.payMethod) ? 'block' : 'none';
-      document.getElementById('pay-split-box').style.display = ['SPLIT', 'UDHAAR'].includes(State.payMethod) ? 'grid' : 'none';
+      const split=['SPLIT','UDHAAR'].includes(State.payMethod);
+      $('pay-split-box').style.display=split?'grid':'none';
+      $('split-detail').hidden=!split;
+      updateCartTotals();
     });
   });
 
@@ -1246,38 +1242,13 @@ function bindPosControls() {
     });
   });
 
-  document.getElementById('btn-clear-cart').addEventListener('click', () => {
-    State.cart = [];
-    document.getElementById('cart-bill-discount').value = 0;
-    document.getElementById('cash-tendered-input').value = '';
-    renderPosGrid();
-    renderCart();
-  });
-
-  document.getElementById('btn-park-cart').addEventListener('click', () => {
-    if (State.cart.length === 0) return showToast('Cart is empty', '#f59e0b');
-    State.heldCarts.push({ ts: new Date().toLocaleTimeString(), cart: [...State.cart] });
-    State.cart = [];
-    document.getElementById('held-count').textContent = State.heldCarts.length;
-    document.getElementById('btn-resume-cart').style.display = 'inline-flex';
-    renderPosGrid();
-    renderCart();
-    showToast('Customer slip parked');
-  });
-
-  document.getElementById('btn-resume-cart').addEventListener('click', () => {
-    if (State.heldCarts.length === 0) return;
-    State.cart = State.heldCarts.pop().cart;
-    document.getElementById('held-count').textContent = State.heldCarts.length;
-    if (State.heldCarts.length === 0) document.getElementById('btn-resume-cart').style.display = 'none';
-    renderPosGrid();
-    renderCart();
-    showToast('Resumed parked slip');
-  });
+  $('btn-clear-cart').onclick=()=>{ if(!State.cart.length || confirm('Clear the current sale?')) restoreDraft(); };
+  $('btn-park-cart').onclick=holdDraft;
+  $('btn-resume-cart').onclick=chooseDraft;
 
   document.getElementById('btn-complete-sale').addEventListener('click', completeSaleCheckout);
 
-  document.getElementById('btn-open-mobile-cart')?.addEventListener('click', openMobileCartSheet);
+  $('btn-open-mobile-cart').onclick=()=>!State.cart.length && State.heldCarts.length ? chooseDraft() : openMobileCartSheet();
   document.getElementById('mfab-open-area')?.addEventListener('click', openMobileCartSheet);
   document.getElementById('btn-close-mobile-cart')?.addEventListener('click', closeMobileCartSheet);
   document.getElementById('mobile-cart-backdrop')?.addEventListener('click', closeMobileCartSheet);
@@ -1373,8 +1344,15 @@ async function completeSaleCheckout() {
     return;
   }
 
-  const btn = document.getElementById('btn-complete-sale');
-  btn.disabled = true;
+  const btn = $('btn-complete-sale');
+  if (State.busy) return;
+  const error=paymentStatus(m);
+  if(error) return showToast(error,'#ef4444');
+  if (m.askingSub && (m.totalDisc / m.askingSub)*100 > Number(State.settings.max_discount_warn_pct||20)
+      && !confirm('Discount exceeds the shop warning limit. Complete this sale for '+money(m.grandTotal)+'?')) return;
+  State.busy=true;
+  $('tab-pos').inert=true;
+  btn.disabled=true;
 
   try {
     const payload = {
@@ -1388,6 +1366,8 @@ async function completeSaleCheckout() {
         sold_price: c.sold_price
       })),
       bill_discount: m.billDisc,
+      expected_total: m.grandTotal,
+      digital_channel: ['SPLIT','UDHAAR'].includes(State.payMethod) ? $('split-channel').value : '',
       payment_method: State.payMethod,
       cash_tendered: Number(document.getElementById('cash-tendered-input').value || m.grandTotal),
       cash_paid: Number(document.getElementById('split-cash-input').value || 0),
@@ -1395,29 +1375,23 @@ async function completeSaleCheckout() {
       digital_ref: document.getElementById('digital-ref-input').value.trim(),
       customer_id: custId ? Number(custId) : null,
       customer_name: custName || 'Walk-in Customer',
-      customer_phone: custPhone
+      customer_phone: custId ? '' : custPhone
     };
 
+    payload.request_id = await checkoutReference(payload);
     const res = await api('/api/sales', 'POST', payload);
+    State.request = null;
+    State.cart=[];
+    restoreDraft();
     window.PosAudio.play('sale', State.soundEnabled);
 
-    State.cart = [];
-    document.getElementById('cart-bill-discount').value = 0;
-    document.getElementById('cash-tendered-input').value = '';
-    document.getElementById('digital-ref-input').value = '';
-    document.getElementById('split-cash-input').value = 0;
-    document.getElementById('split-digital-input').value = 0;
-    document.getElementById('cart-customer-select').value = '';
-    document.getElementById('cart-cust-name').value = '';
-    document.getElementById('cart-cust-phone').value = '';
-    document.getElementById('walkin-inputs-row').style.display = 'grid';
-
-    await loadBootstrap();
+    try { await loadBootstrap(); } catch { showToast('Sale saved. Refresh to update stock.','#f59e0b'); }
     closeMobileCartSheet();
-    showToast(`Sale ${res.sale.receipt_no} Audited & Slip Ready!`);
+    showToast(`Receipt ${res.sale.receipt_no} saved`);
     openSaleSlipModal(res.sale);
 
-    if (window.ThermalEngine.isSerialConnected()) {
+    if(res.replayed)return;
+    if (State.settings.auto_print_on_sale === 'true' && window.ThermalEngine.isSerialConnected()) {
       try {
         await window.ThermalEngine.sendRawEscPosSale(res.sale, State.settings);
         showToast('Printed directly on ESC/POS Mini Thermal Printer!');
@@ -1431,7 +1405,7 @@ async function completeSaleCheckout() {
   } catch (err) {
     showToast(err.message, '#ef4444');
   } finally {
-    btn.disabled = false;
+    State.busy=false; $('tab-pos').inert=false; paymentStatus(computeCartMath());
   }
 }
 
@@ -1798,11 +1772,17 @@ async function loadAuditReport(period = 'daily', customStart = '', customEnd = '
     b.classList.toggle('active', b.dataset.period === period);
   });
 
+  if (period==='custom') {
+    customStart ||= $('audit-custom-start').value;
+    customEnd ||= $('audit-custom-end').value;
+    if (!customStart || !customEnd || customStart>customEnd) return showToast('Choose a valid date range.','#be3a39');
+  }
   const qs = period === 'custom'
     ? `?period=custom&start=${encodeURIComponent(customStart)}&end=${encodeURIComponent(customEnd)}`
     : `?period=${encodeURIComponent(period)}`;
 
   const data = await api(`/api/audit${qs}`);
+  if (period!==State.currentAuditPeriod || isRestrictedView()) return;
   State.currentAuditData = data;
   renderAuditDashboard(data);
 }
@@ -2110,7 +2090,7 @@ function bindAuditControls() {
   document.getElementById('btn-audit-custom').addEventListener('click', () => {
     const s = document.getElementById('audit-custom-start').value;
     const e = document.getElementById('audit-custom-end').value;
-    if (!s || !e) return showToast('Select start and end dates', '#f59e0b');
+    if (!s || !e || s>e) return showToast('Select start and end dates', '#f59e0b');
     loadAuditReport('custom', s, e);
   });
 
@@ -2122,7 +2102,7 @@ function bindAuditControls() {
     const todayData = await api('/api/audit?period=daily');
     const exp = todayData.report.payments_and_drawer.expected_cash_in_drawer;
     document.getElementById('zc-expected-cash').textContent = money(exp);
-    document.getElementById('zc-counted-cash').value = Math.round(exp);
+    document.getElementById('zc-counted-cash').value = cents(exp);
     openModal('modal-day-close');
   });
 
@@ -2132,12 +2112,14 @@ function bindAuditControls() {
     const notes = document.getElementById('zc-notes').value.trim();
     const res = await api('/api/day-close', 'POST', { counted_cash: counted, notes });
     closeModal('modal-day-close');
+    await loadBootstrap();
     await loadAuditReport(State.currentAuditPeriod);
     openZReportSlipModal(res.report, res.closure);
-    showToast('Nightly Cash Drawer Z-Report locked!');
+    showToast('Drawer count saved.');
   });
 
   document.getElementById('btn-markdown-aging-20').addEventListener('click', async () => {
+    if(!confirm('Reduce current prices by 20% for all available stock aged 15 days or more?')) return;
     const res = await api('/api/items/markdown', 'POST', { min_age_days: 15, discount_pct: 20 });
     await loadBootstrap();
     await loadAuditReport(State.currentAuditPeriod);
@@ -2145,6 +2127,7 @@ function bindAuditControls() {
   });
 
   document.getElementById('btn-markdown-aging-35').addEventListener('click', async () => {
+    if(!confirm('Reduce current prices by 35% for all available stock aged 30 days or more?')) return;
     const res = await api('/api/items/markdown', 'POST', { min_age_days: 30, discount_pct: 35 });
     await loadBootstrap();
     await loadAuditReport(State.currentAuditPeriod);
@@ -2372,7 +2355,9 @@ function renderInventoryTable() {
   const st = document.getElementById('inv-status-filter')?.value || 'available';
 
   const rows = State.items.filter((it) => {
-    if (st !== 'all' && it.status !== st) return false;
+    if (st==='low') { if(!lowItem(it))return false; }
+    else if(st==='aging') {if(!agedItem(it))return false;}
+    else if (st !== 'all' && it.status !== st) return false;
     if (q) {
       const hay = `${it.sku} ${it.title} ${it.category} ${it.rack_location} ${it.lot_code || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -2381,6 +2366,7 @@ function renderInventoryTable() {
   });
 
   const restricted = isRestrictedView();
+  State.exportRows=rows;
   const tbl = document.getElementById('inventory-table');
   tbl.innerHTML = `
     <thead>
@@ -2596,7 +2582,7 @@ function renderOperationsTab() {
   custTbl.innerHTML = `
     <thead><tr><th>Customer</th><th>Phone / WhatsApp</th><th>Visits</th><th>Total Spent</th><th>Udhaar Due</th><th>Actions</th></tr></thead>
     <tbody>
-      ${State.customers.map((c) => {
+      ${State.customers.filter(c=>(!$('only-due').checked||c.credit_balance>0)&&[c.name,c.phone].join(' ').toLowerCase().includes($('customer-filter').value.toLowerCase().trim())).map((c) => {
         const cleanPh = String(c.phone || '').replace(/[^0-9]/g, '');
         const intlPh = cleanPh.startsWith('03') ? '92' + cleanPh.slice(1) : cleanPh;
         const waMsg = `Assalam-o-Alaikum ${c.name}, reminder from *${shopName}*: Your pending Udhaar balance is *${money(c.credit_balance)}*. JazakAllah!`;
@@ -2645,7 +2631,7 @@ window.openSlipReturnModal = async function (saleId) {
               <td class="mono">${money(ln.line_total)}</td>
               <td>
                 ${activeQty > 0
-                  ? `<button class="btn btn-warning" style="padding:4px 9px;font-size:11px;" onclick="returnSingleLineItem(${sale.id}, ${ln.id})">Return 1 Pc</button>`
+                  ? `<button class="btn btn-warning" style="padding:4px 9px;font-size:11px;" onclick="returnSingleLineItem(${sale.id}, ${ln.id}, ${sale.items_count})">Return 1 Pc</button>`
                   : `<span class="badge badge-red">Returned</span>`}
               </td>
             </tr>
@@ -2653,27 +2639,15 @@ window.openSlipReturnModal = async function (saleId) {
         }).join('')}
       </tbody>
     </table>
-    <button class="btn btn-danger btn-lg" onclick="refundEntireSale(${sale.id}, '${esc(sale.receipt_no)}')">
+    <button class="btn btn-danger btn-lg" onclick="refundEntireSale(${sale.id}, ${sale.items_count})">
       ${icon('refresh', 15)} Refund Entire Slip &amp; Restock All
     </button>
   `;
   openModal('modal-khata');
 };
 
-window.returnSingleLineItem = async function (saleId, saleItemId) {
-  await api(`/api/sales/${saleId}/return-item`, 'POST', { sale_item_id: saleItemId, return_qty: 1 });
-  closeModal('modal-khata');
-  await loadBootstrap();
-  showToast('Returned 1 item & restocked onto POS!');
-};
-
-window.refundEntireSale = async function (saleId, rcpNo) {
-  if (!confirm(`Refund entire Slip ${rcpNo} and restock all remaining items?`)) return;
-  await api(`/api/sales/${saleId}/refund`, 'POST', { restock: true });
-  closeModal('modal-khata');
-  await loadBootstrap();
-  showToast(`Refunded ${rcpNo}!`);
-};
+window.returnSingleLineItem = (id,line,count)=>processReturn(id,count,line);
+window.refundEntireSale = (id,count)=>processReturn(id,count);
 
 window.deleteExpense = async function (id) {
   await api(`/api/expenses/${id}`, 'DELETE');
@@ -2827,6 +2801,8 @@ function populateSettingsForm() {
   document.getElementById('set-opening-float').value = s.opening_cash_float || '5000';
   document.getElementById('set-daily-target').value = s.daily_sales_target || '18000';
   document.getElementById('set-cost-ratio').value = s.default_cost_ratio || '0.42';
+  $('set-low').value=s.low_stock_threshold || 2;
+  $('set-tax').value=s.tax_rate_pct||0;
   document.getElementById('set-max-disc').value = s.max_discount_warn_pct || '20';
   document.getElementById('set-owner-pin').value = s.owner_pin || '';
   document.getElementById('set-printer-width').value = s.printer_width || '58mm';
@@ -2904,6 +2880,8 @@ function bindSettingsControls() {
       opening_cash_float: document.getElementById('set-opening-float').value,
       daily_sales_target: document.getElementById('set-daily-target').value,
       default_cost_ratio: document.getElementById('set-cost-ratio').value,
+      low_stock_threshold: $('set-low').value,
+      tax_rate_pct:$('set-tax').value,
       max_discount_warn_pct: document.getElementById('set-max-disc').value,
       owner_pin: document.getElementById('set-owner-pin').value.trim(),
       printer_width: document.getElementById('set-printer-width').value,
@@ -2911,6 +2889,7 @@ function bindSettingsControls() {
       show_savings_on_slip: document.getElementById('set-show-savings').value,
       receipt_footer_note: document.getElementById('set-footer-note').value.trim()
     });
+    State.settingsEdited=false;
     if (State.shop) State.shop.shop_name = newShopName;
     await loadBootstrap();
     showToast(`Saved configuration for ${newShopName}!`);
@@ -2957,7 +2936,9 @@ function bindSettingsControls() {
 
   document.getElementById('btn-reset-fresh').addEventListener('click', async () => {
     if (!confirm('Reset all items and sales in your shop? (Your Shop Name, Staff Accounts & Categories will be kept.)')) return;
+    if(prompt('Type RESET to confirm clearing these shop records.')!=='RESET')return;
     await api('/api/reset-fresh', 'POST');
+    State.heldCarts=[]; restoreDraft();
     await loadBootstrap();
     showToast('Shop records cleared!');
   });
@@ -2973,7 +2954,9 @@ function bindSettingsControls() {
       try {
         const text = await f.text();
         const parsed = JSON.parse(text);
+        if (!confirm('Replace shop records with '+ (parsed.settings?.shop_name || 'this backup') +' from '+parsed.exported_at+'? This replaces inventory, sales and balances. Save a separate copy first.'))return;
         const res = await api('/api/restore', 'POST', parsed);
+        State.heldCarts=[]; restoreDraft();
         await loadBootstrap();
         showToast(`Restored ${res.restoredItems} items & ${res.restoredSales} sales!`);
       } catch (err) {
@@ -3002,9 +2985,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindInventoryControls();
   bindOperationsControls();
   bindSettingsControls();
+  bindRetailControls();
 
   try {
     const status = await api('/api/auth/status');
+    $('start-warning').hidden=!status.temporaryStorage;
     if (status.authenticated && status.user) {
       State.user = status.user;
       State.shop = status.shop;
@@ -3015,6 +3000,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showAuthPortal(status.has_registered_shops ? 'login' : 'register', status.has_registered_shops);
     }
   } catch {
-    showAuthPortal('register', false);
+    showAuthPortal('login', true);
+    showToast('Cannot reach the shop. Please refresh to reconnect.','#ef4444');
   }
 });

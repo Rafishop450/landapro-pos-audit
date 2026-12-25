@@ -319,6 +319,16 @@ function initSchema() {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS checkout_requests (
+      shop_id INTEGER NOT NULL, request_id TEXT NOT NULL, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(shop_id,request_id)
+    );
+    CREATE TABLE IF NOT EXISTS sale_returns (
+      id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL, amount REAL NOT NULL, cash REAL NOT NULL, digital REAL NOT NULL,
+      credit REAL NOT NULL, cash_from_sale REAL NOT NULL, note TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_return_shop ON sale_returns(shop_id,created_at);
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
@@ -415,7 +425,10 @@ function seedStarterSampleStockForShop(shopId, ownerName = 'Owner') {
 
   let seq = 1001;
   for (const s of sampleItems) {
-    const url = writeStudioSvgFile(UPLOADS_DIR, s.file, s.art, s.bg, s.a1, s.a2);
+    const file = 's' + shopId + '_' + s.file;
+    const url = writeStudioSvgFile(UPLOADS_DIR, file, s.art, s.bg, s.a1, s.a2);
+    db.prepare('INSERT OR REPLACE INTO media_files(filename,shop_id,mime_type,data_b64,created_at) VALUES(?,?,?,?,?)')
+      .run(file,shopId,'image/svg+xml', fs.readFileSync(path.join(UPLOADS_DIR,file),'base64'),formatLocalDateTime());
     ins.run(shopId, `LM-${seq++}`, s.title, s.cat, s.grade, s.size, s.hex, s.cname, url, s.ask, s.ask, s.cost, s.lot, s.qty, s.qty, s.rack, s.created);
   }
 
@@ -677,7 +690,7 @@ function updateSettings(shopId, updates, actor = 'Owner') {
         );
       }
     }
-    logAudit(shopId, 'SETTINGS_UPDATE', 'INFO', actor, 'SETTINGS', 'Shop profile & Mini Thermal Printer configuration updated', updates);
+    logAudit(shopId, 'SETTINGS_UPDATE', 'INFO', actor, 'SETTINGS', 'Shop profile & Mini Thermal Printer configuration updated', { fields: Object.keys(updates) });
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -807,9 +820,19 @@ function computeAuditReport(shopId, startDate, endDate) {
       COALESCE(SUM(grand_total), 0) AS refunded_amount
     FROM sales
     WHERE shop_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
-      AND status = 'REFUNDED'
+      AND status = 'REFUNDED' AND NOT EXISTS (SELECT 1 FROM sale_returns WHERE sale_id=sales.id)
   `).get(sid, startDate, endDate));
 
+  const returns = db.prepare(`SELECT COUNT(DISTINCT sale_id) AS bills, coalesce(sum(amount),0) AS amount,
+    coalesce(sum(cash),0) AS cash, coalesce(sum(digital),0) AS digital FROM sale_returns
+    WHERE shop_id=? AND substr(created_at,1,10) BETWEEN ? AND ?`).get(sid,startDate,endDate);
+  // Receipt totals are net of returns. Move tender adjustments to the day the money moved.
+  const original = db.prepare(`SELECT coalesce(sum(r.cash_from_sale),0) AS cash, coalesce(sum(r.digital),0) AS digital
+    FROM sale_returns r JOIN sales s ON s.id=r.sale_id WHERE r.shop_id=? AND substr(s.created_at,1,10) BETWEEN ? AND ?`).get(sid,startDate,endDate);
+  salesSummary.cash_sales_collected += original.cash - returns.cash;
+  salesSummary.digital_sales_collected += original.digital - returns.digital;
+  refundSummary.refunded_bills_count += returns.bills;
+  refundSummary.refunded_amount += returns.amount;
   const expenseSummary = plain(db.prepare(`
     SELECT
       COUNT(*) AS expenses_count,
@@ -904,7 +927,10 @@ function computeAuditReport(shopId, startDate, endDate) {
 
   const expMap = {};
   for (const r of dailyExpRows) expMap[r.day] = Number(r.expenses || 0);
-  const dailyTrend = dailySalesRows.map((r) => ({
+  for (const day of Object.keys(expMap)) {
+    if (!dailySalesRows.some(row=>row.day===day)) dailySalesRows.push({day,bills:0,units:0,revenue:0,gross_profit:0,discounts:0});
+  }
+  const dailyTrend = dailySalesRows.sort((a,b)=>a.day.localeCompare(b.day)).map((r) => ({
     ...r,
     expenses: expMap[r.day] || 0,
     net_profit: Number(r.gross_profit || 0) - (expMap[r.day] || 0)
@@ -1087,6 +1113,7 @@ function computeAuditReport(shopId, startDate, endDate) {
       net_margin_pct: netMarginPct
     },
     payments_and_drawer: {
+      cash_refunds: returns.cash,
       opening_cash_float: openingFloat,
       cash_sales_collected: Number(salesSummary.cash_sales_collected || 0),
       khata_cash_recovered: Number(khataRecovery.cash_recovered || 0),

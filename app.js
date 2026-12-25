@@ -1,5 +1,5 @@
 // ============================================================================
-// LANDAPRO POS v3 — FULL REGISTRATION, LOGIN, SHOP BRANDING, RBAC & AUTO-AUDIT
+// RAFI SHOP POS v3.5 — REAL-TIME ANIMATED UI, HOLOGRAPHIC STAGE & AUTO-AUDIT
 // ============================================================================
 
 const State = {
@@ -54,17 +54,108 @@ function icon(name, size = 16) {
   return window.Icons.svg(name, size);
 }
 
+// ============================================================================
+// REAL-TIME AMBIENT AURORA CANVAS, 3D PARALLAX, CLOCK & SPOTLIGHT EFFECTS
+// ============================================================================
+function initRealtimeVisualEngine() {
+  // 1. Live Terminal Clock
+  const clockEl = document.getElementById('hdr-live-clock');
+  const tickClock = () => {
+    if (clockEl) {
+      const now = new Date();
+      clockEl.textContent = now.toTimeString().slice(0, 8);
+    }
+  };
+  tickClock();
+  setInterval(tickClock, 1000);
+
+  // 2. Cursor-Tracking Specular Spotlight on Cards
+  document.addEventListener('pointermove', (e) => {
+    const card = e.target.closest('.spotlight-card, .product-card, .kpi-card');
+    if (card) {
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+      card.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    }
+
+    // 3. Subtle 3D Parallax Tilt on Auth Visual Stage
+    const stage = document.getElementById('auth-visual-stage');
+    const center = document.getElementById('stage-3d-parallax');
+    if (stage && center && !State.authenticated && window.innerWidth > 920) {
+      const r = stage.getBoundingClientRect();
+      if (r.width > 0) {
+        const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+        const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+        center.style.transform = `rotateY(${(nx * 5).toFixed(2)}deg) rotateX(${(-ny * 5).toFixed(2)}deg)`;
+      }
+    }
+  });
+
+  // 4. Subtle Live Holographic Telemetry Ticker on Auth Stage
+  const holoCounter = document.getElementById('holo-live-counter');
+  let holoVal = 148500;
+  setInterval(() => {
+    if (!State.authenticated && holoCounter && !document.hidden) {
+      holoVal += Math.floor(150 + Math.random() * 650);
+      if (holoVal > 295000) holoVal = 142000;
+      holoCounter.textContent = `Rs. ${holoVal.toLocaleString()}`;
+    }
+  }, 2800);
+
+  // 5. GPU-Friendly Floating Ambient Aurora Orbs Canvas
+  const canvas = document.getElementById('ambient-bg-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  let w = 0, h = 0;
+  const resize = () => {
+    w = canvas.width = window.innerWidth;
+    h = canvas.height = window.innerHeight;
+  };
+  resize();
+  window.addEventListener('resize', resize);
+
+  const orbs = [
+    { x: 0.18, y: 0.22, vx: 0.00022, vy: 0.00018, r: 290, cDark: 'rgba(16, 185, 129, 0.09)', cLight: 'rgba(16, 185, 129, 0.07)' },
+    { x: 0.82, y: 0.26, vx: -0.00019, vy: 0.00024, r: 330, cDark: 'rgba(56, 189, 248, 0.09)', cLight: 'rgba(37, 99, 235, 0.07)' },
+    { x: 0.52, y: 0.8, vx: 0.00017, vy: -0.0002, r: 310, cDark: 'rgba(99, 102, 241, 0.08)', cLight: 'rgba(139, 92, 246, 0.06)' }
+  ];
+
+  function drawFrame() {
+    if (!document.hidden) {
+      ctx.clearRect(0, 0, w, h);
+      const isLight = State.theme === 'light';
+      for (const o of orbs) {
+        o.x += o.vx;
+        o.y += o.vy;
+        if (o.x < 0.08 || o.x > 0.92) o.vx *= -1;
+        if (o.y < 0.08 || o.y > 0.92) o.vy *= -1;
+        const cx = o.x * w;
+        const cy = o.y * h;
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, o.r);
+        grad.addColorStop(0, isLight ? o.cLight : o.cDark);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, o.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    requestAnimationFrame(drawFrame);
+  }
+  requestAnimationFrame(drawFrame);
+}
+
 function hydrateStaticIcons() {
   const b1 = document.getElementById('brand-logo-icon');
   if (b1) b1.innerHTML = icon('layers', 23);
   const b2 = document.getElementById('auth-brand-icon');
-  if (b2) b2.innerHTML = icon('store', 23);
+  if (b2) b2.innerHTML = icon('layers', 22);
   const dzHero = document.getElementById('dropzone-hero-icon');
   if (dzHero) dzHero.innerHTML = icon('upload', 28);
 
   document.querySelectorAll('[data-icon]').forEach((el) => {
     const key = el.getAttribute('data-icon');
-    const sz = el.classList.contains('title-icon-box') || el.classList.contains('auth-feature-icon') ? 17 : 15;
+    const sz = el.classList.contains('title-icon-box') ? 17 : 15;
     el.innerHTML = icon(key, sz);
   });
 }
@@ -155,14 +246,14 @@ function switchAuthTab(mode) {
   const sh = document.getElementById('auth-subheading');
   if (mode === 'register') {
     h.textContent = 'Create Your Shop Account';
-    sh.textContent = 'Register your Shop Name and Owner credentials to launch your POS & Auto-Audit.';
+    sh.textContent = 'Enter your Shop Name and Owner credentials to launch your workspace.';
     setTimeout(() => document.getElementById('reg-shop-name')?.focus(), 50);
   } else if (mode === 'recover') {
     h.textContent = 'Reset Forgotten Password';
     sh.textContent = 'Verify your Security Recovery PIN to set a new password.';
   } else {
     h.textContent = 'Sign In to Your Shop';
-    sh.textContent = 'Enter your registered Owner or Staff credentials to open the POS counter.';
+    sh.textContent = 'Access your POS terminal, thermal printer, and live audits.';
     setTimeout(() => document.getElementById('login-id')?.focus(), 50);
   }
 }
@@ -175,7 +266,7 @@ function showAuthPortal(defaultMode = 'login', hasShops = true) {
   }
   document.getElementById('app-shell').style.display = 'none';
   document.getElementById('auth-portal').style.display = 'flex';
-  document.title = 'LandaPro POS • Register & Sign In';
+  document.title = 'Rafi Shop POS • Sign In & Register';
   switchAuthTab(hasShops ? defaultMode : 'register');
 }
 
@@ -197,7 +288,6 @@ function bindAuthPortalControls() {
 
   document.getElementById('btn-back-to-login').addEventListener('click', () => switchAuthTab('login'));
 
-  // Show/Hide Password Eye Toggles
   document.querySelectorAll('.pw-toggle-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const inp = document.getElementById(btn.dataset.target);
@@ -208,14 +298,14 @@ function bindAuthPortalControls() {
     });
   });
 
-  // Live Thermal Slip Preview as Owner types Shop Name, Address, Phone & Currency!
   const updateLiveAuthSlipPreview = () => {
-    const sName = document.getElementById('reg-shop-name').value.trim() || 'YOUR REGISTERED SHOP NAME';
-    const sAddr = document.getElementById('reg-shop-address').value.trim() || 'Main Market Address';
-    const sPhone = document.getElementById('reg-shop-phone').value.trim() || '0300-0000000';
+    const sName = document.getElementById('reg-shop-name').value.trim() || 'RAFI SHOP';
+    const sAddr = document.getElementById('reg-shop-address').value.trim();
+    const sPhone = document.getElementById('reg-shop-phone').value.trim();
     const sCur = document.getElementById('reg-currency').value || 'Rs.';
     document.getElementById('preview-slip-shopname').textContent = sName;
-    document.getElementById('preview-slip-address').textContent = `${sAddr} • Tel: ${sPhone}`;
+    document.getElementById('preview-slip-address').textContent =
+      (sAddr || sPhone) ? [sAddr, sPhone].filter(Boolean).join(' • ') : '58MM • 80MM THERMAL';
     document.getElementById('preview-slip-currency').textContent = `${sCur} 3,850`;
   };
   ['reg-shop-name', 'reg-shop-address', 'reg-shop-phone', 'reg-currency'].forEach((id) => {
@@ -223,7 +313,6 @@ function bindAuthPortalControls() {
     document.getElementById(id)?.addEventListener('change', updateLiveAuthSlipPreview);
   });
 
-  // Password Strength Meter
   document.getElementById('reg-password').addEventListener('input', (e) => {
     const val = e.target.value;
     let score = 0;
@@ -236,7 +325,6 @@ function bindAuthPortalControls() {
     fill.style.backgroundColor = score < 40 ? '#ef4444' : (score < 75 ? '#f59e0b' : '#10b981');
   });
 
-  // 1. Submit Registration
   document.getElementById('form-auth-register').addEventListener('submit', async (e) => {
     e.preventDefault();
     const shopName = document.getElementById('reg-shop-name').value.trim();
@@ -262,17 +350,17 @@ function bindAuthPortalControls() {
       State.user = res.user;
       State.shop = res.shop;
       e.target.reset();
+      updateLiveAuthSlipPreview();
       enterAuthenticatedApp();
       await loadBootstrap();
       connectLiveEvents();
       window.PosAudio.play('sale', State.soundEnabled);
-      showToast(`Welcome to ${res.shop.shop_name}! Your shop workspace is ready.`);
+      showToast(`Welcome to ${res.shop.shop_name}!`);
     } catch (err) {
       showToast(err.message, '#ef4444');
     }
   });
 
-  // 2. Submit Sign In
   document.getElementById('form-auth-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -288,13 +376,12 @@ function bindAuthPortalControls() {
       await loadBootstrap();
       connectLiveEvents();
       window.PosAudio.play('scan', State.soundEnabled);
-      showToast(`Signed in to ${res.shop.shop_name} as ${res.user.full_name} (${res.user.role})`);
+      showToast(`Signed in to ${res.shop.shop_name} as ${res.user.full_name}`);
     } catch (err) {
       showToast(err.message, '#ef4444');
     }
   });
 
-  // 3. Submit Password Recovery
   document.getElementById('form-auth-recover').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -312,11 +399,8 @@ function bindAuthPortalControls() {
     }
   });
 
-  // 4. Logout Button
   document.getElementById('btn-logout').addEventListener('click', async () => {
-    try {
-      await api('/api/auth/logout', 'POST');
-    } catch {}
+    try { await api('/api/auth/logout', 'POST'); } catch {}
     State.cart = [];
     State.user = null;
     State.shop = null;
@@ -352,17 +436,17 @@ function applyThemeAndHeaderIcons() {
 function bindTopUtilityControls() {
   window.addEventListener('online', () => {
     document.getElementById('net-live-dot').style.background = '#10b981';
-    document.getElementById('net-status-text').textContent = 'Auto-Audit Active';
+    document.getElementById('net-status-text').textContent = 'Live Sync';
   });
   window.addEventListener('offline', () => {
     document.getElementById('net-live-dot').style.background = '#ef4444';
-    document.getElementById('net-status-text').textContent = 'Offline — Check Network';
+    document.getElementById('net-status-text').textContent = 'Offline';
   });
 
   document.getElementById('btn-toggle-theme').addEventListener('click', () => {
     State.theme = State.theme === 'dark' ? 'light' : 'dark';
     applyThemeAndHeaderIcons();
-    showToast(State.theme === 'light' ? 'Switched to Daylight Studio Theme' : 'Switched to Obsidian Dark Luxe Theme');
+    showToast(State.theme === 'light' ? 'Daylight Studio Theme Active' : 'Obsidian Dark Luxe Theme Active');
   });
 
   document.getElementById('btn-toggle-sound').addEventListener('click', () => {
@@ -370,7 +454,7 @@ function bindTopUtilityControls() {
     localStorage.setItem('landa_sound', String(State.soundEnabled));
     applyThemeAndHeaderIcons();
     if (State.soundEnabled) window.PosAudio.play('scan', true);
-    showToast(State.soundEnabled ? 'POS Audio Chimes Enabled' : 'POS Audio Muted');
+    showToast(State.soundEnabled ? 'POS Audio Enabled' : 'POS Audio Muted');
   });
 
   document.getElementById('btn-toggle-lock').addEventListener('click', () => {
@@ -381,7 +465,7 @@ function bindTopUtilityControls() {
       switchTab('pos');
       applyThemeAndHeaderIcons();
       renderInventoryTable();
-      showToast('Counter Quick-Lock Active (Profit & Audit Hidden)');
+      showToast('Counter Quick-Lock Active (Profit Hidden)');
     } else {
       if (!pin) {
         State.staffLocked = false;
@@ -393,7 +477,7 @@ function bindTopUtilityControls() {
       document.getElementById('khata-modal-title').textContent = 'Unlock Owner Audit View';
       document.getElementById('khata-modal-body').innerHTML = `
         <form id="form-unlock-pin" style="display:flex;flex-direction:column;gap:12px;">
-          <div style="font-size:13px;color:var(--text-soft);">Enter your Quick Counter PIN to unlock Profit &amp; Auto-Audit:</div>
+          <div style="font-size:13px;color:var(--text-soft);">Enter your Quick Counter PIN:</div>
           <input type="password" id="unlock-pin-input" class="price-hero-input" placeholder="••••" required autofocus />
           <button type="submit" class="btn btn-success btn-lg">${icon('unlock', 16)} Unlock Owner View</button>
         </form>
@@ -407,7 +491,7 @@ function bindTopUtilityControls() {
           closeModal('modal-khata');
           applyThemeAndHeaderIcons();
           renderInventoryTable();
-          showToast('Owner Audit View Unlocked!');
+          showToast('Owner View Unlocked!');
         } else {
           window.PosAudio.play('warn', State.soundEnabled);
           showToast('Incorrect PIN', '#ef4444');
@@ -483,7 +567,7 @@ function renderSavedCustomCategoriesList() {
   const wrap = document.getElementById('custom-categories-saved-list');
   const customs = State.categories.filter((c) => Number(c.is_custom) === 1);
   if (customs.length === 0) {
-    wrap.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">No custom categories created yet — type any category above and click Save!</span>`;
+    wrap.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">No custom categories added yet.</span>`;
     return;
   }
   wrap.innerHTML = customs.map((c) => `
@@ -513,18 +597,9 @@ function bindCustomCategoryControls() {
   document.getElementById('btn-open-custom-cat-snap').addEventListener('click', () => openCustomCategoryStudio('snap-default-cat'));
   document.getElementById('btn-manage-categories-inv').addEventListener('click', () => openCustomCategoryStudio('snap-default-cat'));
 
-  document.getElementById('link-inline-custom-cat').addEventListener('click', (e) => {
-    e.preventDefault();
-    openCustomCategoryStudio('snap-default-cat');
-  });
-  document.getElementById('link-lot-custom-cat').addEventListener('click', (e) => {
-    e.preventDefault();
-    openCustomCategoryStudio('lot-category');
-  });
-  document.getElementById('link-ql-custom-cat').addEventListener('click', (e) => {
-    e.preventDefault();
-    openCustomCategoryStudio('ql-category');
-  });
+  document.getElementById('link-inline-custom-cat').addEventListener('click', (e) => { e.preventDefault(); openCustomCategoryStudio('snap-default-cat'); });
+  document.getElementById('link-lot-custom-cat').addEventListener('click', (e) => { e.preventDefault(); openCustomCategoryStudio('lot-category'); });
+  document.getElementById('link-ql-custom-cat').addEventListener('click', (e) => { e.preventDefault(); openCustomCategoryStudio('ql-category'); });
 
   document.querySelectorAll('.category-select-dropdown').forEach((sel) => {
     sel.addEventListener('change', () => {
@@ -564,7 +639,7 @@ function bindCustomCategoryControls() {
       renderSavedCustomCategoriesList();
       closeModal('modal-custom-category');
       window.PosAudio.play('scan', State.soundEnabled);
-      showToast(`Saved & selected custom category "${res.category.name}"!`);
+      showToast(`Saved & selected "${res.category.name}"!`);
     } catch (err) {
       showToast(err.message, '#ef4444');
     }
@@ -691,21 +766,21 @@ function connectLiveEvents() {
 }
 
 function renderHeader() {
-  const activeShopName = State.settings.shop_name || State.shop?.shop_name || 'LANDAPRO SHOP';
+  const activeShopName = State.settings.shop_name || State.shop?.shop_name || 'RAFI SHOP';
   document.getElementById('top-shop-name').textContent = activeShopName;
   document.getElementById('pos-counter-shop-heading').textContent = `${activeShopName} • POS`;
-  document.title = `${activeShopName} • LandaPro POS & Auto-Audit`;
+  document.title = `${activeShopName} • Rafi POS`;
 
   if (State.user) {
-    const initials = State.user.full_name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'US';
+    const initials = State.user.full_name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'RS';
     document.getElementById('hdr-user-avatar').textContent = initials;
     document.getElementById('hdr-user-name').textContent = State.user.full_name;
     document.getElementById('hdr-user-role').textContent = State.user.role;
   }
 
   const serialTxt = window.ThermalEngine.isSerialConnected()
-    ? `Direct ESC/POS Active (${State.settings.printer_width || '58mm'})`
-    : `${State.settings.printer_width || '58mm'} Thermal Ready`;
+    ? `ESC/POS (${State.settings.printer_width || '58mm'})`
+    : `${State.settings.printer_width || '58mm'} Thermal`;
   document.getElementById('serial-status-pill').textContent = serialTxt;
 
   if (State.todayAudit) {
@@ -773,7 +848,7 @@ function populateLotDropdowns() {
   const posSel = document.getElementById('pos-lot-filter');
   const snapSel = document.getElementById('snap-default-lot');
 
-  posSel.innerHTML = `<option value="all">All Bales / Lots</option>` +
+  posSel.innerHTML = `<option value="all">All Bales</option>` +
     State.lots.map((l) => `<option value="${l.id}">${esc(l.code)} — ${esc(l.name.slice(0, 26))}</option>`).join('');
 
   snapSel.innerHTML = `<option value="">No Bale (Auto ${Math.round(Number(State.settings.default_cost_ratio || 0.42) * 100)}% Cost)</option>` +
@@ -806,13 +881,13 @@ function renderPosFilters() {
   const totalPcs = avail.reduce((a, b) => a + Number(b.qty_available), 0);
 
   catBar.innerHTML =
-    `<button class="chip ${State.posCategory === 'ALL' ? 'active' : ''}" data-cat="ALL">${icon('layers', 14)} All Stock (${totalPcs})</button>` +
+    `<button class="chip ${State.posCategory === 'ALL' ? 'active' : ''}" data-cat="ALL">${icon('layers', 14)} All (${totalPcs})</button>` +
     sortedCats.map((cName) => {
       const meta = getCategoryMeta(cName);
       const cnt = catCounts[cName] || 0;
       return `<button class="chip ${State.posCategory === cName ? 'active' : ''}" data-cat="${esc(cName)}">${icon(meta.icon_key, 14)} ${esc(cName)} (${cnt})</button>`;
     }).join('') +
-    `<button class="chip chip-custom-add" id="chip-pos-add-custom">${icon('plus', 13)} Custom Category</button>`;
+    `<button class="chip chip-custom-add" id="chip-pos-add-custom">${icon('plus', 13)} Custom</button>`;
 
   catBar.querySelectorAll('.chip[data-cat]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -833,7 +908,7 @@ function renderPosFilters() {
   const colBar = document.getElementById('pos-color-chips');
   const colors = Object.keys(colorMap);
   colBar.innerHTML =
-    `<button class="chip ${State.posColor === 'ALL' ? 'active' : ''}" data-col="ALL">${icon('palette', 13)} All Colors</button>` +
+    `<button class="chip ${State.posColor === 'ALL' ? 'active' : ''}" data-col="ALL">${icon('palette', 13)} Colors</button>` +
     colors.map((cn) => `<button class="chip ${State.posColor === cn ? 'active' : ''}" data-col="${esc(cn)}"><i class="color-dot" style="background:${esc(colorMap[cn].hex)}"></i>${esc(cn)} (${colorMap[cn].count})</button>`).join('');
 
   colBar.querySelectorAll('.chip').forEach((btn) => {
@@ -873,28 +948,30 @@ function renderPosGrid() {
 
   if (list.length === 0) {
     grid.innerHTML = `
-      <div style="grid-column:1/-1;text-align:center;padding:52px 20px;color:var(--text-muted);">
-        <div style="width:52px;height:52px;border-radius:14px;background:rgba(56,189,248,0.12);color:#38bdf8;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;">${icon('bale', 26)}</div>
-        <div style="font-size:15px;font-weight:800;color:var(--text-main);">No items on active rack yet</div>
-        <div style="font-size:12.5px;margin-top:5px;">Upload photos in <strong>Snap &amp; Price (F2)</strong> or bill directly via <strong>Loose / Per-KG / Bundle (F8)</strong>.</div>
+      <div style="grid-column:1/-1;text-align:center;padding:56px 20px;color:var(--text-muted);">
+        <div style="width:54px;height:54px;border-radius:15px;background:rgba(56,189,248,0.12);color:#38bdf8;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;">${icon('bale', 26)}</div>
+        <div style="font-size:15px;font-weight:800;color:var(--text-main);">Rack is empty for this filter</div>
+        <div style="font-size:12.5px;margin-top:5px;">Use <strong>Snap &amp; Price (F2)</strong> or <strong>Loose / Per-KG (F8)</strong>.</div>
       </div>`;
     return;
   }
 
   const inCartIds = new Set(State.cart.filter((c) => c.item_id).map((c) => c.item_id));
 
-  grid.innerHTML = list.map((it) => {
+  grid.innerHTML = list.map((it, idx) => {
     const isInCart = inCartIds.has(it.id);
     const meta = getCategoryMeta(it.category);
     const fallbackSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="${it.color_hex || '#1e293b'}"/><text x="160" y="125" font-size="22" font-weight="700" fill="#fff" text-anchor="middle" font-family="sans-serif">${it.sku}</text></svg>`)}`;
     const imgSrc = it.image_url || fallbackSvg;
+    const delayMs = Math.min(idx * 24, 320);
 
     return `
-      <div class="product-card ${isInCart ? 'in-cart' : ''}" data-itemid="${it.id}">
+      <div class="product-card spotlight-card ${isInCart ? 'in-cart' : ''}" data-itemid="${it.id}" style="animation-delay:${delayMs}ms;">
         <div class="product-img-wrap">
           <img src="${esc(imgSrc)}" alt="${esc(it.title)}" loading="lazy" />
           <span class="sku-badge">${esc(it.sku)}</span>
           <span class="grade-badge ${it.grade === 'Clearance' ? 'clearance' : ''}">${esc(it.grade)}</span>
+          <span class="quick-add-fab">${icon(isInCart ? 'check' : 'plus', 15)}</span>
         </div>
         <div class="product-body">
           <div>
@@ -954,9 +1031,9 @@ function renderCart() {
   const wrap = document.getElementById('cart-items-list');
   if (State.cart.length === 0) {
     wrap.innerHTML = `
-      <div style="text-align:center;padding:28px 14px;color:var(--text-muted);font-size:12.8px;border:1px dashed var(--border);border-radius:11px;">
+      <div style="text-align:center;padding:30px 14px;color:var(--text-muted);font-size:12.5px;border:1px dashed var(--border);border-radius:12px;">
         <div style="color:#38bdf8;margin-bottom:6px;">${icon('pos', 24)}</div>
-        Select any item card on the left or scan SKU barcode to generate customer slip.
+        Tap any item card or scan barcode
       </div>`;
   } else {
     wrap.innerHTML = State.cart.map((c, idx) => {
@@ -969,7 +1046,7 @@ function renderCart() {
             <img src="${esc(thumb)}" class="cart-thumb" alt="" />
             <div class="cart-item-info">
               <div class="cart-item-title">${esc(c.title)}</div>
-              <div class="cart-item-sub mono">${esc(c.sku)} • Ask: <strong>${money(c.asking_price)}</strong> ${disc > 0 ? `<span style="color:var(--warning-text);">(-${money(disc)})</span>` : ''}</div>
+              <div class="cart-item-sub mono">${esc(c.sku)} • ${money(c.asking_price)} ${disc > 0 ? `<span style="color:var(--warning-text);">(-${money(disc)})</span>` : ''}</div>
             </div>
             ${c.max_qty > 1 ? `
               <div style="display:flex;align-items:center;gap:4px;">
@@ -982,17 +1059,16 @@ function renderCart() {
           </div>
           <div class="cart-bargain-row">
             <div style="display:flex;gap:4px;align-items:center;">
-              <span style="font-size:10.5px;color:var(--text-muted);font-weight:700;">BARGAIN:</span>
               <button type="button" class="mini-disc-btn" onclick="nudgeBargain(${idx}, -50)">-50</button>
               <button type="button" class="mini-disc-btn" onclick="nudgeBargain(${idx}, -100)">-100</button>
               <button type="button" class="mini-disc-btn" onclick="nudgeBargain(${idx}, -250)">-250</button>
             </div>
             <div style="display:flex;align-items:center;gap:5px;">
-              <span style="font-size:11px;color:var(--text-soft);font-weight:600;">Agreed:</span>
+              <span style="font-size:11px;color:var(--text-soft);font-weight:600;">Final:</span>
               <input type="number" class="input bargain-input" value="${c.sold_price}" min="0" onchange="setBargainPrice(${idx}, this.value)" />
             </div>
           </div>
-          ${belowCost ? `<div class="margin-warn">${icon('alert', 13)} Below cost (${money(c.cost_price)}) — Flagged in Audit!</div>` : ''}
+          ${belowCost ? `<div class="margin-warn">${icon('alert', 13)} Below cost (${money(c.cost_price)})</div>` : ''}
         </div>
       `;
     }).join('');
@@ -1074,15 +1150,15 @@ function setQuickLooseMode(mode) {
 
   const priceLbl = document.getElementById('ql-price-label');
   if (mode === 'kg') {
-    priceLbl.textContent = 'AUTO-CALCULATED WEIGHT TOTAL (EDITABLE)';
+    priceLbl.textContent = 'AUTO WEIGHT TOTAL';
     const catSel = document.getElementById('ql-category');
     if (State.categories.some((c) => c.name === 'Per-KG Tol Maal & Cut-Piece')) {
       catSel.value = 'Per-KG Tol Maal & Cut-Piece';
     }
   } else if (mode === 'bundle') {
-    priceLbl.textContent = 'TOTAL BUNDLE DEAL PRICE *';
+    priceLbl.textContent = 'BUNDLE TOTAL PRICE *';
   } else {
-    priceLbl.textContent = 'SELLING PRICE PER PIECE *';
+    priceLbl.textContent = 'SELLING PRICE *';
   }
 }
 
@@ -1109,14 +1185,8 @@ function bindPosControls() {
     }
   });
 
-  document.getElementById('pos-price-filter').addEventListener('change', (e) => {
-    State.posPriceRange = e.target.value;
-    renderPosGrid();
-  });
-  document.getElementById('pos-lot-filter').addEventListener('change', (e) => {
-    State.posLotId = e.target.value;
-    renderPosGrid();
-  });
+  document.getElementById('pos-price-filter').addEventListener('change', (e) => { State.posPriceRange = e.target.value; renderPosGrid(); });
+  document.getElementById('pos-lot-filter').addEventListener('change', (e) => { State.posLotId = e.target.value; renderPosGrid(); });
 
   document.getElementById('cart-bill-discount').addEventListener('input', updateCartTotals);
   document.getElementById('cash-tendered-input').addEventListener('input', updateCartTotals);
@@ -1160,7 +1230,7 @@ function bindPosControls() {
     document.getElementById('btn-resume-cart').style.display = 'inline-flex';
     renderPosGrid();
     renderCart();
-    showToast('Customer slip parked on hold');
+    showToast('Customer slip parked');
   });
 
   document.getElementById('btn-resume-cart').addEventListener('click', () => {
@@ -1170,7 +1240,7 @@ function bindPosControls() {
     if (State.heldCarts.length === 0) document.getElementById('btn-resume-cart').style.display = 'none';
     renderPosGrid();
     renderCart();
-    showToast('Resumed parked customer slip');
+    showToast('Resumed parked slip');
   });
 
   document.getElementById('btn-complete-sale').addEventListener('click', completeSaleCheckout);
@@ -1238,7 +1308,7 @@ function bindPosControls() {
     closeModal('modal-quick-loose');
     window.PosAudio.play('scan', State.soundEnabled);
     renderCart();
-    showToast(`Added "${finalTitle}" (${money(price)}) to slip!`);
+    showToast(`Added "${finalTitle}" (${money(price)})`);
   });
 }
 
@@ -1306,7 +1376,7 @@ async function completeSaleCheckout() {
     document.getElementById('walkin-inputs-row').style.display = 'grid';
 
     await loadBootstrap();
-    showToast(`Sale ${res.sale.receipt_no} Audited & Thermal Slip Ready!`);
+    showToast(`Sale ${res.sale.receipt_no} Audited & Slip Ready!`);
     openSaleSlipModal(res.sale);
 
     if (window.ThermalEngine.isSerialConnected()) {
@@ -1347,7 +1417,7 @@ function openSaleSlipModal(sale) {
 function openTagSlipModal(itemsList) {
   State.activeSlipMode = 'tag';
   State.activeSlipItems = Array.isArray(itemsList) ? itemsList : [itemsList];
-  document.getElementById('slip-modal-title').textContent = `Mini Thermal Price Tags (${State.activeSlipItems.length} item)`;
+  document.getElementById('slip-modal-title').textContent = `Mini Thermal Price Tags (${State.activeSlipItems.length})`;
   document.getElementById('slip-size-switcher').style.display = 'none';
   document.getElementById('btn-whatsapp-slip').style.display = 'none';
   document.getElementById('btn-raw-escpos-now').style.display = 'none';
@@ -1373,7 +1443,7 @@ function refreshSlipModalPreview() {
   const container = document.getElementById('slip-preview-container');
   const effectiveSettings = {
     ...State.settings,
-    shop_name: State.settings.shop_name || State.shop?.shop_name || 'LANDAPRO STORE'
+    shop_name: State.settings.shop_name || State.shop?.shop_name || 'RAFI SHOP'
   };
   let html = '';
   if (State.activeSlipMode === 'sale' && State.activeSlipSale) {
@@ -1493,7 +1563,7 @@ function renderSnapQueue(focusFirstEmpty = false) {
     const askNum = Number(q.asking_price || 0);
     const estProfit = askNum > 0 ? askNum - estCost : 0;
     return `
-      <div class="snap-card">
+      <div class="snap-card spotlight-card">
         <div style="position:relative;">
           <img src="${esc(q.image_data)}" class="snap-preview" alt="Item preview" />
           <span class="sku-badge" style="display:inline-flex;align-items:center;gap:6px;">
@@ -1504,8 +1574,8 @@ function renderSnapQueue(focusFirstEmpty = false) {
 
         <div>
           <label style="font-size:11px;color:var(--success-text);font-weight:800;display:flex;justify-content:space-between;margin-bottom:4px;">
-            <span>SELLING PRICE * (PRESS ENTER)</span>
-            ${!isRestrictedView() ? `<span id="snap-profit-hint-${idx}" class="mono" style="color:#38bdf8;">${askNum > 0 ? `Est. Profit: ${money(estProfit)}` : 'Auto-Audited'}</span>` : ''}
+            <span>SELLING PRICE * (ENTER)</span>
+            ${!isRestrictedView() ? `<span id="snap-profit-hint-${idx}" class="mono" style="color:#38bdf8;">${askNum > 0 ? `Profit: ${money(estProfit)}` : 'Auto-Audit'}</span>` : ''}
           </label>
           <input type="number" class="price-hero-input snap-price-field" data-idx="${idx}" value="${esc(q.asking_price)}" min="1" placeholder="e.g. 2400" />
         </div>
@@ -1521,7 +1591,7 @@ function renderSnapQueue(focusFirstEmpty = false) {
         </div>
 
         <div style="display:grid;grid-template-columns:2fr 1fr 0.8fr;gap:7px;">
-          <input type="text" class="input" style="font-size:12px;padding:7px 8px;" placeholder="Custom Title (Auto if blank)" value="${esc(q.title)}" oninput="updateSnapField(${idx}, 'title', this.value)" />
+          <input type="text" class="input" style="font-size:12px;padding:7px 8px;" placeholder="Title (Auto if blank)" value="${esc(q.title)}" oninput="updateSnapField(${idx}, 'title', this.value)" />
           <input type="text" class="input" style="font-size:12px;padding:7px 8px;" placeholder="Size" value="${esc(q.size_label)}" oninput="updateSnapField(${idx}, 'size_label', this.value)" />
           <input type="number" class="input mono" style="font-size:12px;padding:7px 8px;" placeholder="Qty" min="1" value="${q.qty}" oninput="updateSnapField(${idx}, 'qty', this.value)" />
         </div>
@@ -1537,7 +1607,7 @@ function renderSnapQueue(focusFirstEmpty = false) {
       const estCost = getEstimatedUnitCost(State.snapQueue[idx]);
       const ask = Number(inp.value || 0);
       const hint = document.getElementById(`snap-profit-hint-${idx}`);
-      if (hint) hint.textContent = ask > 0 ? `Est. Profit: ${money(ask - estCost)}` : 'Auto-Audited';
+      if (hint) hint.textContent = ask > 0 ? `Profit: ${money(ask - estCost)}` : 'Auto-Audit';
     });
 
     inp.addEventListener('keydown', (e) => {
@@ -1593,7 +1663,7 @@ async function submitSnapQueue(printTagsAfter = false) {
     renderSnapQueue(false);
     await loadBootstrap();
     window.PosAudio.play('sale', State.soundEnabled);
-    showToast(`Uploaded ${res.items.length} item(s) — Live on POS & Auto-Audit!`);
+    showToast(`Uploaded ${res.items.length} item(s) to POS!`);
     if (printTagsAfter && res.items.length > 0) openTagSlipModal(res.items);
   } catch (err) {
     showToast(err.message, '#ef4444');
@@ -1631,7 +1701,7 @@ function bindSnapControls() {
     if (files.length > 0) {
       switchTab('snap');
       enqueueImageFiles(files);
-      showToast(`Pasted ${files.length} photo(s) into Snap & Price!`);
+      showToast(`Pasted ${files.length} photo(s)!`);
     }
   });
 
@@ -1672,7 +1742,7 @@ function stopCamera() {
 }
 
 // ============================================================================
-// TAB 3: EXECUTIVE AUTO-AUDIT DASHBOARD
+// TAB 3: EXECUTIVE AUTO-AUDIT DASHBOARD WITH ANIMATED VECTOR CHARTS
 // ============================================================================
 async function loadAuditReport(period = 'daily', customStart = '', customEnd = '') {
   State.currentAuditPeriod = period;
@@ -1692,8 +1762,8 @@ async function loadAuditReport(period = 'daily', customStart = '', customEnd = '
 function pctDeltaHtml(curr, prev) {
   const c = Number(curr || 0);
   const p = Number(prev || 0);
-  if (p === 0 && c === 0) return `<span style="color:var(--text-muted);">Unchanged vs prior window</span>`;
-  if (p === 0) return `<span style="color:var(--success-text);font-weight:700;">New growth this window</span>`;
+  if (p === 0 && c === 0) return `<span style="color:var(--text-muted);">Steady vs prior</span>`;
+  if (p === 0) return `<span style="color:var(--success-text);font-weight:700;">New growth</span>`;
   const diffPct = Math.round(((c - p) / Math.abs(p)) * 100);
   const color = diffPct >= 0 ? 'var(--success-text)' : 'var(--danger-text)';
   const sign = diffPct >= 0 ? '+' : '';
@@ -1702,9 +1772,9 @@ function pctDeltaHtml(curr, prev) {
 
 function buildSvgTrendChart(dailyTrend) {
   if (!dailyTrend || dailyTrend.length === 0) {
-    return `<div style="padding:36px;text-align:center;color:var(--text-muted);">No completed bills in this window yet.</div>`;
+    return `<div style="padding:40px;text-align:center;color:var(--text-muted);">No transactions in selected period.</div>`;
   }
-  const W = 560, H = 225, padL = 52, padR = 16, padT = 18, padB = 34;
+  const W = 560, H = 235, padL = 52, padR = 16, padT = 18, padB = 34;
   const chartW = W - padL - padR;
   const chartH = H - padT - padB;
   const maxVal = Math.max(...dailyTrend.map((d) => Math.max(Number(d.revenue || 0), Number(d.net_profit || 0))), 100);
@@ -1718,27 +1788,36 @@ function buildSvgTrendChart(dailyTrend) {
     const y = padT + (chartH * i) / 4;
     const val = Math.round(maxVal * (1 - i / 4));
     gridLines += `
-      <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.16)" stroke-dasharray="4 4"/>
-      <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="#94a3b8" font-family="JetBrains Mono, monospace">${val >= 1000 ? (val / 1000).toFixed(1) + 'k' : val}</text>
+      <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="4 4"/>
+      <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="#8b9bb4" font-family="JetBrains Mono, monospace">${val >= 1000 ? (val / 1000).toFixed(1) + 'k' : val}</text>
     `;
   }
 
   let bars = '';
+  const linePts = [];
   dailyTrend.forEach((d, idx) => {
     const cx = padL + slotW * idx + slotW / 2;
     const revH = Math.max(3, (Number(d.revenue || 0) / maxVal) * chartH);
     const profH = Math.max(3, (Math.max(0, Number(d.net_profit || 0)) / maxVal) * chartH);
+    const revY = padT + chartH - revH;
+    const profY = padT + chartH - profH;
     const label = (d.day || '').slice(5);
+    linePts.push(`${cx.toFixed(1)},${revY.toFixed(1)}`);
+
     bars += `
-      <rect x="${(cx - barW - 2).toFixed(1)}" y="${(padT + chartH - revH).toFixed(1)}" width="${barW.toFixed(1)}" height="${revH.toFixed(1)}" rx="4" fill="url(#revGrad)"/>
-      <rect x="${(cx + 2).toFixed(1)}" y="${(padT + chartH - profH).toFixed(1)}" width="${barW.toFixed(1)}" height="${profH.toFixed(1)}" rx="4" fill="url(#profGrad)"/>
-      <text x="${cx.toFixed(1)}" y="${H - 11}" text-anchor="middle" font-size="10" fill="#94a3b8" font-family="JetBrains Mono, monospace">${esc(label)}</text>
+      <rect class="svg-bar-anim" style="animation-delay:${idx * 40}ms;" x="${(cx - barW - 2).toFixed(1)}" y="${revY.toFixed(1)}" width="${barW.toFixed(1)}" height="${revH.toFixed(1)}" rx="5" fill="url(#revGrad)"/>
+      <rect class="svg-bar-anim" style="animation-delay:${idx * 40 + 60}ms;" x="${(cx + 2).toFixed(1)}" y="${profY.toFixed(1)}" width="${barW.toFixed(1)}" height="${profH.toFixed(1)}" rx="5" fill="url(#profGrad)"/>
+      <text x="${cx.toFixed(1)}" y="${H - 11}" text-anchor="middle" font-size="10" fill="#8b9bb4" font-family="JetBrains Mono, monospace">${esc(label)}</text>
     `;
   });
 
+  const trendLine = linePts.length > 1
+    ? `<polyline points="${linePts.join(' ')}" fill="none" stroke="#7dd3fc" stroke-width="2" stroke-opacity="0.65" stroke-linecap="round"/>`
+    : '';
+
   return `
     <div style="display:flex;gap:16px;font-size:11.5px;margin-bottom:8px;justify-content:flex-end;">
-      <span style="display:inline-flex;align-items:center;gap:6px;"><i style="width:10px;height:10px;border-radius:3px;background:#3b82f6;display:inline-block;"></i> Net Revenue</span>
+      <span style="display:inline-flex;align-items:center;gap:6px;"><i style="width:10px;height:10px;border-radius:3px;background:#38bdf8;display:inline-block;"></i> Net Revenue</span>
       <span style="display:inline-flex;align-items:center;gap:6px;"><i style="width:10px;height:10px;border-radius:3px;background:#10b981;display:inline-block;"></i> Pure Net Profit</span>
     </div>
     <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
@@ -1748,6 +1827,7 @@ function buildSvgTrendChart(dailyTrend) {
       </defs>
       ${gridLines}
       ${bars}
+      ${trendLine}
     </svg>
   `;
 }
@@ -1760,13 +1840,13 @@ function renderAuditDashboard(data) {
   const inv = r.live_inventory_audit;
 
   document.getElementById('audit-period-label').textContent =
-    `Auditing Window: ${r.period.start_date} to ${r.period.end_date} • Computed Live (${r.period.generated_at})`;
+    `${r.period.start_date} → ${r.period.end_date} • ${r.period.generated_at}`;
 
   document.getElementById('audit-smart-insights').innerHTML = (r.smart_insights || []).map((ins) => {
     const ic = ins.type === 'warning' ? 'alert' : (ins.type === 'info' ? 'target' : 'shield');
     const col = ins.type === 'warning' ? 'var(--warning-text)' : (ins.type === 'info' ? '#38bdf8' : 'var(--success-text)');
     return `
-      <div class="insight-card ${esc(ins.type)}">
+      <div class="insight-card spotlight-card ${esc(ins.type)}">
         <div style="color:${col};margin-top:2px;">${icon(ic, 19)}</div>
         <div>
           <div style="font-size:12.8px;font-weight:800;color:var(--text-main);">${esc(ins.title)}</div>
@@ -1777,38 +1857,38 @@ function renderAuditDashboard(data) {
   }).join('');
 
   document.getElementById('audit-kpi-grid').innerHTML = `
-    <div class="kpi-card" style="--kpi-accent:linear-gradient(90deg,#2563eb,#38bdf8);">
+    <div class="kpi-card spotlight-card" style="--kpi-accent:linear-gradient(90deg,#2563eb,#38bdf8);">
       <div class="kpi-label"><span>Net Sales Revenue</span><span>${icon('trendUp', 15)}</span></div>
       <div class="kpi-val" style="color:#38bdf8;">${money(p.net_sales_revenue)}</div>
       <div class="kpi-sub">${p.transactions_count} slips • ${p.items_sold_count} pcs sold</div>
       <div class="kpi-sub" style="font-size:11px;">${pctDeltaHtml(p.net_sales_revenue, prev.net_sales_revenue)}</div>
     </div>
-    <div class="kpi-card" style="--kpi-accent:linear-gradient(90deg,#059669,#34d399);">
+    <div class="kpi-card spotlight-card" style="--kpi-accent:linear-gradient(90deg,#059669,#34d399);animation-delay:40ms;">
       <div class="kpi-label"><span>Pure Take-Home Profit</span><span>${icon('shield', 15)}</span></div>
       <div class="kpi-val" style="color:${p.pure_net_profit >= 0 ? 'var(--success-text)' : 'var(--danger-text)'};">${money(p.pure_net_profit)}</div>
-      <div class="kpi-sub">Net Margin: <strong>${p.net_margin_pct}%</strong> (After COGS &amp; Exp)</div>
+      <div class="kpi-sub">Net Margin: <strong>${p.net_margin_pct}%</strong></div>
       <div class="kpi-sub" style="font-size:11px;">${pctDeltaHtml(p.pure_net_profit, prev.pure_net_profit)}</div>
     </div>
-    <div class="kpi-card" style="--kpi-accent:linear-gradient(90deg,#d97706,#fbbf24);">
+    <div class="kpi-card spotlight-card" style="--kpi-accent:linear-gradient(90deg,#d97706,#fbbf24);animation-delay:80ms;">
       <div class="kpi-label"><span>Bargain Discount Audit</span><span>${icon('tags', 15)}</span></div>
       <div class="kpi-val" style="color:var(--warning-text);">${money(p.total_discounts_given)}</div>
-      <div class="kpi-sub">Leakage Rate: <strong>${p.discount_leakage_pct}%</strong> of Asking</div>
-      <div class="kpi-sub" style="font-size:11px;">Asking Value Sold: ${money(p.gross_asking_sales)}</div>
+      <div class="kpi-sub">Leakage: <strong>${p.discount_leakage_pct}%</strong> of Asking</div>
+      <div class="kpi-sub" style="font-size:11px;">Asking Sold: ${money(p.gross_asking_sales)}</div>
     </div>
-    <div class="kpi-card" style="--kpi-accent:linear-gradient(90deg,#10b981,#06b6d4);">
+    <div class="kpi-card spotlight-card" style="--kpi-accent:linear-gradient(90deg,#10b981,#06b6d4);animation-delay:120ms;">
       <div class="kpi-label"><span>Expected Drawer Cash</span><span>${icon('cash', 15)}</span></div>
       <div class="kpi-val">${money(d.expected_cash_in_drawer)}</div>
-      <div class="kpi-sub">Float ${money(d.opening_cash_float)} + Cash In − Cash Exp</div>
+      <div class="kpi-sub">Float ${money(d.opening_cash_float)} + Cash In − Exp</div>
     </div>
-    <div class="kpi-card" style="--kpi-accent:linear-gradient(90deg,#7c3aed,#c084fc);">
+    <div class="kpi-card spotlight-card" style="--kpi-accent:linear-gradient(90deg,#7c3aed,#c084fc);animation-delay:160ms;">
       <div class="kpi-label"><span>Digital Wallets &amp; Bank</span><span>${icon('wallet', 15)}</span></div>
       <div class="kpi-val" style="color:#a78bfa;">${money(d.digital_sales_collected + d.khata_digital_recovered)}</div>
       <div class="kpi-sub">EP: ${money(d.easypaisa_total)} • JC: ${money(d.jazzcash_total)}</div>
     </div>
-    <div class="kpi-card" style="--kpi-accent:linear-gradient(90deg,#ec4899,#f43f5e);">
+    <div class="kpi-card spotlight-card" style="--kpi-accent:linear-gradient(90deg,#ec4899,#f43f5e);animation-delay:200ms;">
       <div class="kpi-label"><span>Active Rack Valuation</span><span>${icon('bale', 15)}</span></div>
       <div class="kpi-val">${money(inv.asking_value)}</div>
-      <div class="kpi-sub">${inv.available_units} pcs • Est. Profit: <strong style="color:var(--success-text);">${money(inv.projected_unrealized_profit)}</strong></div>
+      <div class="kpi-sub">${inv.available_units} pcs • Profit: <strong style="color:var(--success-text);">${money(inv.projected_unrealized_profit)}</strong></div>
     </div>
   `;
 
@@ -1817,14 +1897,14 @@ function renderAuditDashboard(data) {
       <tr><td>Gross Asking Value Sold (${p.items_sold_count} pcs)</td><td class="mono" style="text-align:right;font-weight:700;">${money(p.gross_asking_sales)}</td></tr>
       <tr><td style="color:var(--warning-text);">(−) Counter Bargain &amp; Bill Discounts (${p.discount_leakage_pct}%)</td><td class="mono" style="text-align:right;color:var(--warning-text);">- ${money(p.total_discounts_given)}</td></tr>
       <tr><td>(=) <strong>Net Realized Sales Revenue</strong></td><td class="mono" style="text-align:right;font-weight:800;color:#38bdf8;">${money(p.net_sales_revenue)}</td></tr>
-      <tr><td style="color:var(--text-muted);">(−) Cost of Goods Sold (Auto Bale / Margin COGS)</td><td class="mono" style="text-align:right;color:var(--text-muted);">- ${money(p.total_cogs)}</td></tr>
+      <tr><td style="color:var(--text-muted);">(−) Cost of Goods Sold (Auto COGS)</td><td class="mono" style="text-align:right;color:var(--text-muted);">- ${money(p.total_cogs)}</td></tr>
       <tr><td>(=) <strong>Gross Merchandise Profit</strong></td><td class="mono" style="text-align:right;font-weight:700;color:var(--success-text);">${money(p.gross_merchandise_profit)}</td></tr>
       <tr><td style="color:var(--danger-text);">(−) Operating Shop Expenses</td><td class="mono" style="text-align:right;color:var(--danger-text);">- ${money(p.total_expenses)}</td></tr>
       <tr style="background:var(--success-bg);font-size:14.5px;">
         <td><strong>(=) PURE NET PROFIT (${p.net_margin_pct}% Margin)</strong></td>
         <td class="mono" style="text-align:right;font-weight:900;color:${p.pure_net_profit >= 0 ? 'var(--success-text)' : 'var(--danger-text)'};">${money(p.pure_net_profit)}</td>
       </tr>
-      <tr><td style="font-size:12px;color:var(--text-muted);">Stock Uploaded in Window (${r.uploads_in_period.units_uploaded} pcs)</td><td class="mono" style="text-align:right;font-size:12px;color:var(--text-muted);">${money(r.uploads_in_period.asking_value_uploaded)}</td></tr>
+      <tr><td style="font-size:12px;color:var(--text-muted);">Stock Uploaded in Period (${r.uploads_in_period.units_uploaded} pcs)</td><td class="mono" style="text-align:right;font-size:12px;color:var(--text-muted);">${money(r.uploads_in_period.asking_value_uploaded)}</td></tr>
     </tbody>
   `;
 
@@ -1839,33 +1919,38 @@ function renderAuditDashboard(data) {
         <td class="mono" style="text-align:right;color:#38bdf8;">${money(d.expected_cash_in_drawer)}</td>
       </tr>
       <tr><td>EasyPaisa / JazzCash / Bank Wallets</td><td class="mono" style="text-align:right;">${money(d.easypaisa_total + d.jazzcash_total + d.bank_total)}</td></tr>
-      <tr><td>Customer Khata Receivable (Total Due TO Shop)</td><td class="mono" style="text-align:right;color:var(--warning-text);font-weight:700;">${money(d.total_udhaar_receivable_all_time)}</td></tr>
-      <tr><td>Wholesale Bale Payable (Total Owed BY Shop)</td><td class="mono" style="text-align:right;color:var(--danger-text);font-weight:700;">${money(d.total_supplier_payable_all_time || 0)}</td></tr>
+      <tr><td>Customer Khata Receivable (Due TO Shop)</td><td class="mono" style="text-align:right;color:var(--warning-text);font-weight:700;">${money(d.total_udhaar_receivable_all_time)}</td></tr>
+      <tr><td>Wholesale Bale Payable (Owed BY Shop)</td><td class="mono" style="text-align:right;color:var(--danger-text);font-weight:700;">${money(d.total_supplier_payable_all_time || 0)}</td></tr>
     </tbody>
   `;
 
   document.getElementById('audit-daily-chart').innerHTML = buildSvgTrendChart(r.daily_trend);
 
-  // Category Breakdown
   const catWrap = document.getElementById('audit-category-table-wrap');
   if (!r.category_breakdown || r.category_breakdown.length === 0) {
-    catWrap.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-muted);">No category sales in selected window.</div>`;
+    catWrap.innerHTML = `<div style="padding:36px;text-align:center;color:var(--text-muted);">No category sales in selected period.</div>`;
   } else {
+    const maxCatRev = Math.max(...r.category_breakdown.map((c) => Number(c.revenue || 0)), 1);
     catWrap.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>Category</th><th>Sold</th><th>Revenue</th><th>Discounts</th><th>Profit</th></tr></thead>
+        <thead><tr><th>Category</th><th>Sold</th><th>Revenue</th><th>Profit</th></tr></thead>
         <tbody>
           ${r.category_breakdown.map((c) => {
             const meta = getCategoryMeta(c.category);
+            const shareW = Math.max(6, Math.round((Number(c.revenue || 0) / maxCatRev) * 100));
             return `
               <tr>
-                <td style="display:flex;align-items:center;gap:7px;">
-                  <span style="color:${esc(meta.accent_color)};display:inline-flex;">${icon(meta.icon_key, 15)}</span>
-                  <strong>${esc(c.category)}</strong>
+                <td>
+                  <div style="display:flex;align-items:center;gap:7px;">
+                    <span style="color:${esc(meta.accent_color)};display:inline-flex;">${icon(meta.icon_key, 15)}</span>
+                    <strong>${esc(c.category)}</strong>
+                  </div>
+                  <div style="height:4px;background:var(--bg-input);border-radius:99px;margin-top:5px;overflow:hidden;">
+                    <div style="height:100%;width:${shareW}%;background:${esc(meta.accent_color)};border-radius:99px;"></div>
+                  </div>
                 </td>
-                <td class="mono">${c.units_sold} pcs</td>
+                <td class="mono">${c.units_sold}</td>
                 <td class="mono">${money(c.revenue)}</td>
-                <td class="mono" style="color:var(--warning-text);">${money(c.discounts)}</td>
                 <td class="mono" style="color:var(--success-text);font-weight:800;">${money(c.profit)}</td>
               </tr>
             `;
@@ -1875,14 +1960,13 @@ function renderAuditDashboard(data) {
     `;
   }
 
-  // Per-Cashier / Staff Performance Table
   const cashWrap = document.getElementById('audit-cashier-wrap');
   if (!r.cashier_breakdown || r.cashier_breakdown.length === 0) {
-    cashWrap.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">No counter transactions recorded in this window yet.</div>`;
+    cashWrap.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">No counter transactions in this window yet.</div>`;
   } else {
     cashWrap.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>Cashier / Staff Member</th><th>Completed Slips</th><th>Pieces Sold</th><th>Net Revenue</th><th>Bargain Discounts Given</th><th>Gross Profit</th></tr></thead>
+        <thead><tr><th>Staff Member</th><th>Slips</th><th>Pieces</th><th>Net Revenue</th><th>Discounts</th><th>Gross Profit</th></tr></thead>
         <tbody>
           ${r.cashier_breakdown.map((cb) => `
             <tr>
@@ -1902,19 +1986,19 @@ function renderAuditDashboard(data) {
   const b = inv.aging_buckets;
   document.getElementById('audit-aging-buckets').innerHTML = `
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;">
-      <div style="background:var(--bg-input);padding:11px 14px;border-radius:11px;border-left:4px solid #10b981;">
-        <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">FRESH RACK (0–7 DAYS)</div>
+      <div style="background:var(--bg-input);padding:11px 14px;border-radius:12px;border-left:4px solid #10b981;">
+        <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">FRESH (0–7 DAYS)</div>
         <div class="mono" style="font-size:15.5px;font-weight:800;margin-top:3px;">${b.fresh_0_7.count} pcs • ${money(b.fresh_0_7.value)}</div>
       </div>
-      <div style="background:var(--bg-input);padding:11px 14px;border-radius:11px;border-left:4px solid #38bdf8;">
-        <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">ACTIVE RACK (8–14 DAYS)</div>
+      <div style="background:var(--bg-input);padding:11px 14px;border-radius:12px;border-left:4px solid #38bdf8;">
+        <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">ACTIVE (8–14 DAYS)</div>
         <div class="mono" style="font-size:15.5px;font-weight:800;margin-top:3px;">${b.moderate_8_14.count} pcs • ${money(b.moderate_8_14.value)}</div>
       </div>
-      <div style="background:var(--bg-input);padding:11px 14px;border-radius:11px;border-left:4px solid #f59e0b;">
-        <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">SLOW / AGING (15–30 DAYS)</div>
+      <div style="background:var(--bg-input);padding:11px 14px;border-radius:12px;border-left:4px solid #f59e0b;">
+        <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">AGING (15–30 DAYS)</div>
         <div class="mono" style="font-size:15.5px;font-weight:800;color:var(--warning-text);margin-top:3px;">${b.aging_15_30.count} pcs • ${money(b.aging_15_30.value)}</div>
       </div>
-      <div style="background:var(--bg-input);padding:11px 14px;border-radius:11px;border-left:4px solid #ef4444;">
+      <div style="background:var(--bg-input);padding:11px 14px;border-radius:12px;border-left:4px solid #ef4444;">
         <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;">DEAD STOCK (30+ DAYS)</div>
         <div class="mono" style="font-size:15.5px;font-weight:800;color:var(--danger-text);margin-top:3px;">${b.dead_30_plus.count} pcs • ${money(b.dead_30_plus.value)}</div>
       </div>
@@ -1923,7 +2007,7 @@ function renderAuditDashboard(data) {
 
   const agingListEl = document.getElementById('audit-aging-list');
   if (!inv.aging_alerts || inv.aging_alerts.length === 0) {
-    agingListEl.innerHTML = `<div style="font-size:12.8px;color:var(--success-text);display:flex;align-items:center;gap:7px;">${icon('check', 16)} All active rack inventory is fresh (&lt; 15 days old). Zero dead-stock bottlenecks!</div>`;
+    agingListEl.innerHTML = `<div style="font-size:12.8px;color:var(--success-text);display:flex;align-items:center;gap:7px;">${icon('check', 16)} 100% of rack stock is fresh (&lt; 15 days).</div>`;
   } else {
     agingListEl.innerHTML = `
       <table class="data-table">
@@ -1933,10 +2017,10 @@ function renderAuditDashboard(data) {
             <tr>
               <td class="mono"><strong>${esc(a.sku)}</strong></td>
               <td>${esc(a.title)}</td>
-              <td><span class="badge ${a.age_days > 30 ? 'badge-red' : 'badge-amber'}">${a.age_days} days</span></td>
+              <td><span class="badge ${a.age_days > 30 ? 'badge-red' : 'badge-amber'}">${a.age_days}d</span></td>
               <td class="mono">${money(a.asking_price)}</td>
               <td class="mono">${money(a.cost_price)}</td>
-              <td><button class="btn btn-warning" style="padding:4px 10px;font-size:11px;" onclick="markdownSingleItem(${a.id}, 20)">Markdown -20%</button></td>
+              <td><button class="btn btn-warning" style="padding:4px 10px;font-size:11px;" onclick="markdownSingleItem(${a.id}, 20)">-20%</button></td>
             </tr>
           `).join('')}
         </tbody>
@@ -1945,7 +2029,7 @@ function renderAuditDashboard(data) {
   }
 
   document.getElementById('audit-logs-table').innerHTML = `
-    <thead><tr><th>Timestamp</th><th>Event</th><th>User</th><th>Reference</th><th>Audit Summary</th></tr></thead>
+    <thead><tr><th>Timestamp</th><th>Event</th><th>User</th><th>Ref</th><th>Summary</th></tr></thead>
     <tbody>
       ${(data.audit_logs || []).map((l) => {
         const badgeCls = l.severity === 'ALERT' ? 'badge-red' : (l.severity === 'WARN' ? 'badge-amber' : 'badge-green');
@@ -2002,14 +2086,14 @@ function bindAuditControls() {
     closeModal('modal-day-close');
     await loadAuditReport(State.currentAuditPeriod);
     openZReportSlipModal(res.report, res.closure);
-    showToast('Nightly Cash Drawer Z-Report locked & ready to print!');
+    showToast('Nightly Cash Drawer Z-Report locked!');
   });
 
   document.getElementById('btn-markdown-aging-20').addEventListener('click', async () => {
     const res = await api('/api/items/markdown', 'POST', { min_age_days: 15, discount_pct: 20 });
     await loadBootstrap();
     await loadAuditReport(State.currentAuditPeriod);
-    showToast(`Marked down ${res.updatedCount} aging item(s) by -20%!`);
+    showToast(`Marked down ${res.updatedCount} item(s) by -20%!`);
   });
 
   document.getElementById('btn-markdown-aging-35').addEventListener('click', async () => {
@@ -2024,7 +2108,7 @@ function bindAuditControls() {
     const r = State.currentAuditData.report;
     const p = r.pnl;
     const d = r.payments_and_drawer;
-    const sName = State.settings.shop_name || State.shop?.shop_name || 'LandaPro Shop';
+    const sName = State.settings.shop_name || State.shop?.shop_name || 'Rafi Shop';
     const rows = [
       [sName + ' — Automated Audit Report', `${r.period.start_date} to ${r.period.end_date}`],
       ['Metric', 'Value'],
@@ -2056,7 +2140,7 @@ function bindAuditControls() {
 }
 
 // ============================================================================
-// TAB 4: BALES / LOTS ROI & WHOLESALE SUPPLIER PAYABLE TRACKER
+// TAB 4: BALES / LOTS ROI & LIVE SVG PORTFOLIO RING GAUGE
 // ============================================================================
 async function refreshLotsAudit() {
   const res = await api('/api/lots');
@@ -2069,10 +2153,67 @@ function renderLotsTab() {
   }
 }
 
+function renderLotsPortfolioSummary(lotsAudit) {
+  const box = document.getElementById('lots-portfolio-summary');
+  if (!box) return;
+
+  const totalInvested = lotsAudit.reduce((a, b) => a + Number(b.total_cost || 0), 0);
+  const totalRecovered = lotsAudit.reduce((a, b) => a + Number(b.realized_revenue || 0), 0);
+  const totalRackLeft = lotsAudit.reduce((a, b) => a + Number(b.unsold_asking_value || 0), 0);
+  const totalSupplierDue = lotsAudit.reduce((a, b) => a + Number(b.balance_due || 0), 0);
+  const recPct = totalInvested > 0 ? Math.min(100, Math.round((totalRecovered / totalInvested) * 100)) : 0;
+
+  const r = 56;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (recPct / 100) * circ;
+
+  box.innerHTML = `
+    <div class="panel-header">
+      <div class="panel-title"><span class="title-icon-box" data-icon="target">${icon('target', 17)}</span> Live Bale Capital Portfolio</div>
+      <span class="badge badge-blue mono">${lotsAudit.length} Bales</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:6px 0;">
+      <svg width="144" height="144" viewBox="0 0 140 140" style="flex-shrink:0;">
+        <defs>
+          <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#10b981"/>
+          </linearGradient>
+        </defs>
+        <circle cx="70" cy="70" r="${r}" fill="none" stroke="rgba(148,163,184,0.15)" stroke-width="12"/>
+        <circle cx="70" cy="70" r="${r}" fill="none" stroke="url(#ringGrad)" stroke-width="12" stroke-linecap="round"
+          stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 70 70)"/>
+        <text x="70" y="67" text-anchor="middle" font-size="22" font-weight="800" fill="currentColor" font-family="JetBrains Mono, monospace">${recPct}%</text>
+        <text x="70" y="85" text-anchor="middle" font-size="9.5" font-weight="700" fill="#8b9bb4" font-family="JetBrains Mono, monospace">RECOVERED</text>
+      </svg>
+
+      <div style="flex:1;min-width:190px;display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div style="background:var(--bg-input);padding:11px 13px;border-radius:12px;border:1px solid var(--border);">
+          <div style="font-size:10px;color:var(--text-muted);font-weight:700;">CAPITAL INVESTED</div>
+          <div class="mono" style="font-size:15px;font-weight:800;margin-top:3px;">${money(totalInvested)}</div>
+        </div>
+        <div style="background:var(--bg-input);padding:11px 13px;border-radius:12px;border:1px solid var(--border);">
+          <div style="font-size:10px;color:var(--text-muted);font-weight:700;">CASH RECOVERED</div>
+          <div class="mono" style="font-size:15px;font-weight:800;color:var(--success-text);margin-top:3px;">${money(totalRecovered)}</div>
+        </div>
+        <div style="background:var(--bg-input);padding:11px 13px;border-radius:12px;border:1px solid var(--border);">
+          <div style="font-size:10px;color:var(--text-muted);font-weight:700;">ON-RACK VALUE</div>
+          <div class="mono" style="font-size:15px;font-weight:800;color:#38bdf8;margin-top:3px;">${money(totalRackLeft)}</div>
+        </div>
+        <div style="background:var(--bg-input);padding:11px 13px;border-radius:12px;border:1px solid var(--border);">
+          <div style="font-size:10px;color:var(--text-muted);font-weight:700;">SUPPLIER PAYABLE</div>
+          <div class="mono" style="font-size:15px;font-weight:800;color:${totalSupplierDue > 0 ? 'var(--danger-text)' : 'var(--success-text)'};margin-top:3px;">${money(totalSupplierDue)}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderLotsRoiCards(lotsAudit) {
+  renderLotsPortfolioSummary(lotsAudit || []);
   const wrap = document.getElementById('lots-roi-cards');
   if (!lotsAudit || lotsAudit.length === 0) {
-    wrap.innerHTML = `<div style="color:var(--text-muted);padding:24px;">No Bales/Lots registered yet. Add your first Bale above!</div>`;
+    wrap.innerHTML = `<div style="color:var(--text-muted);padding:24px;">No Bales registered yet.</div>`;
     return;
   }
 
@@ -2081,7 +2222,7 @@ function renderLotsRoiCards(lotsAudit) {
     const meta = getCategoryMeta(l.category);
     const balDue = Number(l.balance_due || 0);
     return `
-      <div class="snap-card">
+      <div class="snap-card spotlight-card">
         <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
           <div>
             <div style="display:flex;align-items:center;gap:6px;">
@@ -2089,10 +2230,10 @@ function renderLotsRoiCards(lotsAudit) {
               <span style="font-size:11.5px;color:${esc(meta.accent_color)};display:inline-flex;align-items:center;gap:4px;">${icon(meta.icon_key, 13)} ${esc(l.category)}</span>
             </div>
             <div style="font-size:15px;font-weight:800;margin-top:6px;">${esc(l.name)}</div>
-            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">Supplier: ${esc(l.supplier_name || 'Direct')} • Avg Cost: <strong class="mono">${money(l.avg_unit_cost)}/pc</strong></div>
+            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">${esc(l.supplier_name || 'Direct')} • <strong class="mono">${money(l.avg_unit_cost)}/pc</strong></div>
           </div>
           <span class="badge ${l.is_breakeven ? 'badge-green' : 'badge-amber'}">
-            ${l.is_breakeven ? 'BREAKEVEN + PROFIT' : `${l.recovery_pct}% Recovered`}
+            ${l.is_breakeven ? 'BREAKEVEN +' : `${l.recovery_pct}%`}
           </span>
         </div>
 
@@ -2101,14 +2242,14 @@ function renderLotsRoiCards(lotsAudit) {
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;background:var(--bg-input);padding:11px;border-radius:10px;border:1px solid var(--border);">
-          <div>Total Bale Cost:<br/><strong class="mono">${money(l.total_cost)}</strong></div>
-          <div>Cash Recovered:<br/><strong class="mono" style="color:var(--success-text);">${money(l.realized_revenue)}</strong></div>
-          <div>Unpacked / Sold / Bale:<br/><strong class="mono">${l.uploaded_pieces} / ${l.sold_pieces} of ${l.expected_pieces} pcs</strong></div>
-          <div>Supplier Balance Due:<br/><strong class="mono" style="color:${balDue > 0 ? 'var(--danger-text)' : 'var(--success-text)'};">${balDue > 0 ? money(balDue) : 'Paid Full'}</strong></div>
+          <div>Bale Cost:<br/><strong class="mono">${money(l.total_cost)}</strong></div>
+          <div>Recovered:<br/><strong class="mono" style="color:var(--success-text);">${money(l.realized_revenue)}</strong></div>
+          <div>Unpacked / Sold:<br/><strong class="mono">${l.uploaded_pieces} / ${l.sold_pieces} of ${l.expected_pieces}</strong></div>
+          <div>Supplier Due:<br/><strong class="mono" style="color:${balDue > 0 ? 'var(--danger-text)' : 'var(--success-text)'};">${balDue > 0 ? money(balDue) : 'Settled'}</strong></div>
         </div>
 
         <div style="font-size:12px;display:flex;justify-content:space-between;align-items:center;padding-top:4px;flex-wrap:wrap;gap:6px;">
-          <span>Cash vs Bale Cost: <strong class="mono" style="color:${l.net_cash_position >= 0 ? 'var(--success-text)' : 'var(--warning-text)'};">${signedMoney(l.net_cash_position)}</strong></span>
+          <span>Net Position: <strong class="mono" style="color:${l.net_cash_position >= 0 ? 'var(--success-text)' : 'var(--warning-text)'};">${signedMoney(l.net_cash_position)}</strong></span>
           ${balDue > 0
             ? `<button class="btn btn-warning" style="padding:4px 10px;font-size:11px;" onclick="openPaySupplierModal(${l.id}, '${esc(l.code)}', ${balDue})">${icon('cash', 13)} Pay Supplier</button>`
             : `<span style="color:var(--text-muted);">Rack Left: <strong class="mono">${money(l.unsold_asking_value)}</strong></span>`}
@@ -2119,12 +2260,12 @@ function renderLotsRoiCards(lotsAudit) {
 }
 
 window.openPaySupplierModal = function (lotId, code, balanceDue) {
-  document.getElementById('khata-modal-title').textContent = `Pay Wholesale Supplier • ${code}`;
+  document.getElementById('khata-modal-title').textContent = `Pay Supplier • ${code}`;
   document.getElementById('khata-modal-body').innerHTML = `
     <form id="form-pay-supplier" style="display:flex;flex-direction:column;gap:12px;">
-      <div style="font-size:13px;color:var(--text-soft);">Remaining Payable on Bale <strong>${esc(code)}</strong>: <strong class="mono" style="color:var(--danger-text);">${money(balanceDue)}</strong></div>
+      <div style="font-size:13px;color:var(--text-soft);">Balance Payable on <strong>${esc(code)}</strong>: <strong class="mono" style="color:var(--danger-text);">${money(balanceDue)}</strong></div>
       <input type="number" id="sp-amount" class="price-hero-input" required min="1" max="${balanceDue}" value="${balanceDue}" />
-      <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Record Supplier Payment</button>
+      <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Record Payment</button>
     </form>
   `;
   openModal('modal-khata');
@@ -2150,7 +2291,7 @@ function bindLotsControls() {
     const paid = paidEl.value !== '' ? Math.min(total, Number(paidEl.value || 0)) : total;
     const due = Math.max(0, total - paid);
     document.getElementById('lot-avg-preview').textContent =
-      `${money(total / pcs)} / pc ${due > 0 ? `• Supplier Due: ${money(due)}` : '• Paid Full'}`;
+      `${money(total / pcs)} / pc ${due > 0 ? `• Due: ${money(due)}` : '• Paid Full'}`;
   };
   [costEl, trEl, paidEl, pcsEl].forEach((el) => el.addEventListener('input', updateAvg));
 
@@ -2171,7 +2312,7 @@ function bindLotsControls() {
     updateAvg();
     await loadBootstrap();
     await refreshLotsAudit();
-    showToast('Bale/Lot registered & linked to Snap & Price!');
+    showToast('Bale registered!');
   });
 }
 
@@ -2214,7 +2355,7 @@ function renderInventoryTable() {
         return `
           <tr>
             <td><input type="checkbox" class="chk-tag-item" data-id="${it.id}" ${State.selectedTagIds.has(it.id) ? 'checked' : ''} /></td>
-            <td><img src="${esc(it.image_url || '')}" style="width:42px;height:42px;border-radius:8px;object-fit:cover;background:#0b1325;" alt="" /></td>
+            <td><img src="${esc(it.image_url || '')}" style="width:42px;height:42px;border-radius:8px;object-fit:cover;background:#080f1f;" alt="" /></td>
             <td class="mono" style="font-weight:800;color:#38bdf8;">${esc(it.sku)}</td>
             <td>
               <strong>${esc(it.title)}</strong>
@@ -2234,7 +2375,7 @@ function renderInventoryTable() {
             <td class="mono">${it.qty_available} / ${it.qty_total}</td>
             <td><span class="badge ${it.status === 'available' ? 'badge-green' : 'badge-amber'}">${esc(it.status)}</span></td>
             <td style="display:flex;gap:5px;">
-              <button class="btn btn-ghost" style="padding:5px 8px;font-size:11px;" onclick="openEditItemModal(${it.id})" title="Full Edit">${icon('edit', 13)}</button>
+              <button class="btn btn-ghost" style="padding:5px 8px;font-size:11px;" onclick="openEditItemModal(${it.id})" title="Edit">${icon('edit', 13)}</button>
               <button class="btn btn-ghost" style="padding:5px 8px;font-size:11px;" onclick="printSingleItemTag(${it.id})">${icon('tags', 13)} Tag</button>
               ${!restricted ? `<button class="btn btn-danger" style="padding:5px 8px;font-size:11px;" onclick="archiveItem(${it.id})">${icon('trash', 13)}</button>` : ''}
             </td>
@@ -2297,15 +2438,15 @@ window.openEditItemModal = function (itemId) {
         <input type="number" id="ei-qty" class="input mono" style="width:100%;" min="0" value="${it.qty_available}" />
       </div>
       <div>
-        <label style="font-size:11px;color:var(--text-muted);font-weight:700;">SIZE / RACK</label>
-        <input type="text" id="ei-rack" class="input" style="width:100%;" value="${esc(it.rack_location || '')}" placeholder="Rack location" />
+        <label style="font-size:11px;color:var(--text-muted);font-weight:700;">RACK / LOCATION</label>
+        <input type="text" id="ei-rack" class="input" style="width:100%;" value="${esc(it.rack_location || '')}" />
       </div>
       <div style="grid-column:span 2;">
         <label style="font-size:11px;color:var(--text-muted);font-weight:700;">REPLACE PHOTO (OPTIONAL)</label>
         <input type="file" id="ei-photo" accept="image/*" class="input" style="width:100%;" />
       </div>
       <div style="grid-column:span 2;">
-        <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Save Item Changes</button>
+        <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Save Changes</button>
       </div>
     </form>
   `;
@@ -2335,7 +2476,7 @@ window.openEditItemModal = function (itemId) {
 window.quickEditItemPrice = async function (itemId, newPrice) {
   await api(`/api/items/${itemId}`, 'PUT', { asking_price: Number(newPrice) });
   await loadBootstrap();
-  showToast('Price updated & logged in Audit Trail!');
+  showToast('Price updated!');
 };
 
 window.printSingleItemTag = function (itemId) {
@@ -2355,18 +2496,18 @@ function bindInventoryControls() {
   document.getElementById('inv-status-filter').addEventListener('change', renderInventoryTable);
   document.getElementById('btn-print-selected-tags').addEventListener('click', () => {
     const chosen = State.items.filter((i) => State.selectedTagIds.has(i.id));
-    if (chosen.length === 0) return showToast('Select 1 or more items first to print price tags', '#f59e0b');
+    if (chosen.length === 0) return showToast('Select 1 or more items first', '#f59e0b');
     openTagSlipModal(chosen);
   });
 }
 
 // ============================================================================
-// TAB 6: RECEIPTS & SINGLE-ITEM PARTIAL RETURNS • EXPENSES • WHATSAPP KHATA
+// TAB 6: RECEIPTS & PARTIAL RETURNS • EXPENSES • WHATSAPP KHATA
 // ============================================================================
 function renderOperationsTab() {
   const salesTbl = document.getElementById('sales-history-table');
   salesTbl.innerHTML = `
-    <thead><tr><th>Slip #</th><th>Timestamp</th><th>Buyer / Cashier</th><th>Pcs</th><th>Discount</th><th>Net Total</th><th>Status</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Slip #</th><th>Timestamp</th><th>Buyer / Desk</th><th>Pcs</th><th>Discount</th><th>Net Total</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
       ${State.recentSales.map((s) => `
         <tr style="${s.status === 'REFUNDED' ? 'opacity:0.55;' : ''}">
@@ -2402,15 +2543,15 @@ function renderOperationsTab() {
     </tbody>
   `;
 
-  const shopName = State.settings.shop_name || State.shop?.shop_name || 'Our Shop';
+  const shopName = State.settings.shop_name || State.shop?.shop_name || 'Rafi Shop';
   const custTbl = document.getElementById('customers-khata-table');
   custTbl.innerHTML = `
-    <thead><tr><th>Customer / Reseller</th><th>Phone / WhatsApp</th><th>Visits</th><th>Total Purchased</th><th>Current Udhaar Due</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Customer</th><th>Phone / WhatsApp</th><th>Visits</th><th>Total Spent</th><th>Udhaar Due</th><th>Actions</th></tr></thead>
     <tbody>
       ${State.customers.map((c) => {
         const cleanPh = String(c.phone || '').replace(/[^0-9]/g, '');
         const intlPh = cleanPh.startsWith('03') ? '92' + cleanPh.slice(1) : cleanPh;
-        const waMsg = `Assalam-o-Alaikum ${c.name}, friendly Khata reminder from *${shopName}*: Your pending Udhaar balance is *${money(c.credit_balance)}*. JazakAllah!`;
+        const waMsg = `Assalam-o-Alaikum ${c.name}, reminder from *${shopName}*: Your pending Udhaar balance is *${money(c.credit_balance)}*. JazakAllah!`;
         const waLink = `https://wa.me/${intlPh}?text=${encodeURIComponent(waMsg)}`;
 
         return `
@@ -2439,17 +2580,13 @@ window.viewAndReprintSale = async function (saleId) {
   openSaleSlipModal(res.sale);
 };
 
-// Single-Item Partial Return OR Full Receipt Refund Modal!
 window.openSlipReturnModal = async function (saleId) {
   const res = await api(`/api/sales/${saleId}`);
   const sale = res.sale;
   document.getElementById('khata-modal-title').textContent = `Return / Exchange • ${sale.receipt_no}`;
   document.getElementById('khata-modal-body').innerHTML = `
-    <div style="font-size:12.5px;color:var(--text-soft);margin-bottom:11px;">
-      Return a <strong>single item</strong> (restocks its photo back to the POS rack and adjusts audit) OR refund the entire slip:
-    </div>
     <table class="data-table" style="margin-bottom:14px;">
-      <thead><tr><th>Item</th><th>Active Qty</th><th>Line Paid</th><th>Action</th></tr></thead>
+      <thead><tr><th>Item</th><th>Active Qty</th><th>Paid</th><th>Action</th></tr></thead>
       <tbody>
         ${sale.items.map((ln) => {
           const activeQty = Number(ln.qty) - Number(ln.qty_returned || 0);
@@ -2469,7 +2606,7 @@ window.openSlipReturnModal = async function (saleId) {
       </tbody>
     </table>
     <button class="btn btn-danger btn-lg" onclick="refundEntireSale(${sale.id}, '${esc(sale.receipt_no)}')">
-      ${icon('refresh', 15)} Refund Entire Slip &amp; Restock All Items
+      ${icon('refresh', 15)} Refund Entire Slip &amp; Restock All
     </button>
   `;
   openModal('modal-khata');
@@ -2479,7 +2616,7 @@ window.returnSingleLineItem = async function (saleId, saleItemId) {
   await api(`/api/sales/${saleId}/return-item`, 'POST', { sale_item_id: saleItemId, return_qty: 1 });
   closeModal('modal-khata');
   await loadBootstrap();
-  showToast('Returned 1 item & restocked its photo onto POS Counter!');
+  showToast('Returned 1 item & restocked onto POS!');
 };
 
 window.refundEntireSale = async function (saleId, rcpNo) {
@@ -2487,7 +2624,7 @@ window.refundEntireSale = async function (saleId, rcpNo) {
   await api(`/api/sales/${saleId}/refund`, 'POST', { restock: true });
   closeModal('modal-khata');
   await loadBootstrap();
-  showToast(`Refunded ${rcpNo} & restocked items!`);
+  showToast(`Refunded ${rcpNo}!`);
 };
 
 window.deleteExpense = async function (id) {
@@ -2502,16 +2639,16 @@ window.openReceiveKhataModal = function (customerId) {
   document.getElementById('khata-modal-title').textContent = `Receive Udhaar • ${c.name}`;
   document.getElementById('khata-modal-body').innerHTML = `
     <form id="form-khata-pay" style="display:flex;flex-direction:column;gap:11px;">
-      <div style="font-size:13px;color:var(--text-soft);">Current Udhaar Balance Due: <strong class="mono" style="color:var(--warning-text);">${money(c.credit_balance)}</strong></div>
+      <div style="font-size:13px;color:var(--text-soft);">Balance Due: <strong class="mono" style="color:var(--warning-text);">${money(c.credit_balance)}</strong></div>
       <input type="number" id="kp-amount" class="price-hero-input" required min="1" max="${c.credit_balance}" value="${c.credit_balance}" />
       <select id="kp-method" class="input">
-        <option value="CASH">Cash Received in Drawer</option>
-        <option value="EASYPAISA">EasyPaisa Wallet</option>
-        <option value="JAZZCASH">JazzCash Wallet</option>
+        <option value="CASH">Cash Drawer</option>
+        <option value="EASYPAISA">EasyPaisa</option>
+        <option value="JAZZCASH">JazzCash</option>
         <option value="BANK">Bank Transfer</option>
       </select>
       <input type="text" id="kp-notes" class="input" placeholder="Note (optional)" />
-      <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Record Recovery into Auto-Audit</button>
+      <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Record Recovery</button>
     </form>
   `;
   openModal('modal-khata');
@@ -2524,7 +2661,7 @@ window.openReceiveKhataModal = function (customerId) {
     });
     closeModal('modal-khata');
     await loadBootstrap();
-    showToast(`Udhaar recovery recorded for ${c.name}!`);
+    showToast(`Recovery recorded for ${c.name}!`);
   });
 };
 
@@ -2569,17 +2706,17 @@ function bindOperationsControls() {
     });
     e.target.reset();
     await loadBootstrap();
-    showToast('Shop expense logged into Auto-Audit!');
+    showToast('Expense recorded!');
   });
 
   document.getElementById('btn-open-add-customer').addEventListener('click', () => {
-    document.getElementById('khata-modal-title').textContent = 'Add Regular / Khata Customer';
+    document.getElementById('khata-modal-title').textContent = 'Add Khata Customer';
     document.getElementById('khata-modal-body').innerHTML = `
       <form id="form-new-cust" style="display:flex;flex-direction:column;gap:10px;">
-        <input type="text" id="nc-name" class="input" required placeholder="Customer / Reseller Name *" />
+        <input type="text" id="nc-name" class="input" required placeholder="Customer Name *" />
         <input type="text" id="nc-phone" class="input mono" placeholder="Phone / WhatsApp (03XX-...)" />
-        <input type="number" id="nc-credit" class="input mono" min="0" value="0" placeholder="Opening Previous Udhaar (0 if none)" />
-        <input type="text" id="nc-notes" class="input" placeholder="Notes (e.g. Wholesale Blanket Buyer)" />
+        <input type="number" id="nc-credit" class="input mono" min="0" value="0" placeholder="Opening Udhaar (0 if none)" />
+        <input type="text" id="nc-notes" class="input" placeholder="Notes" />
         <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Save Customer</button>
       </form>
     `;
@@ -2594,7 +2731,7 @@ function bindOperationsControls() {
       });
       closeModal('modal-khata');
       await loadBootstrap();
-      showToast('Customer saved to Khata Ledger!');
+      showToast('Customer saved!');
     });
   });
 }
@@ -2618,7 +2755,7 @@ function renderStaffAccountsTable() {
           <td>
             ${u.role !== 'OWNER' && State.user?.role === 'OWNER' ? `
               <button class="btn btn-ghost" style="padding:4px 9px;font-size:11px;" onclick="toggleStaffActive(${u.id}, ${u.is_active ? 0 : 1})">${u.is_active ? 'Disable' : 'Enable'}</button>
-            ` : '<span style="font-size:11px;color:var(--text-muted);">Primary Owner</span>'}
+            ` : '<span style="font-size:11px;color:var(--text-muted);">Owner</span>'}
           </td>
         </tr>
       `).join('')}
@@ -2657,16 +2794,16 @@ function populateSettingsForm() {
 
 function bindSettingsControls() {
   document.getElementById('btn-open-add-staff').addEventListener('click', () => {
-    document.getElementById('khata-modal-title').textContent = 'Create Cashier / Manager Login';
+    document.getElementById('khata-modal-title').textContent = 'Create Staff Login';
     document.getElementById('khata-modal-body').innerHTML = `
       <form id="form-new-staff" style="display:flex;flex-direction:column;gap:11px;">
-        <input type="text" id="st-name" class="input" required placeholder="Staff Full Name * (Printed on their Slips)" />
-        <input type="text" id="st-login" class="input" required placeholder="Login Username or Email * (e.g. ali.counter)" />
+        <input type="text" id="st-name" class="input" required placeholder="Staff Full Name *" />
+        <input type="text" id="st-login" class="input" required placeholder="Login Username or Email *" />
         <select id="st-role" class="input">
-          <option value="CASHIER">CASHIER (POS, Snap &amp; Price, Slips — Profit Hidden)</option>
-          <option value="MANAGER">MANAGER (Can also view Audits &amp; Bales)</option>
+          <option value="CASHIER">CASHIER (POS &amp; Slips — Profit Hidden)</option>
+          <option value="MANAGER">MANAGER (POS, Bales &amp; Audits)</option>
         </select>
-        <input type="password" id="st-pw" class="input" required minlength="6" placeholder="Password * (min 6 chars)" />
+        <input type="password" id="st-pw" class="input" required minlength="6" placeholder="Password * (6+ chars)" />
         <button type="submit" class="btn btn-success btn-lg">${icon('check', 16)} Create Staff Account</button>
       </form>
     `;
@@ -2681,16 +2818,16 @@ function bindSettingsControls() {
       });
       closeModal('modal-khata');
       await loadBootstrap();
-      showToast('Staff login account created!');
+      showToast('Staff account created!');
     });
   });
 
   document.getElementById('btn-open-change-pw').addEventListener('click', () => {
-    document.getElementById('khata-modal-title').textContent = 'Change My Account Password';
+    document.getElementById('khata-modal-title').textContent = 'Change Password';
     document.getElementById('khata-modal-body').innerHTML = `
       <form id="form-change-pw" style="display:flex;flex-direction:column;gap:11px;">
         <input type="password" id="cp-old" class="input" required placeholder="Current Password *" />
-        <input type="password" id="cp-new" class="input" required minlength="6" placeholder="New Password * (min 6 chars)" />
+        <input type="password" id="cp-new" class="input" required minlength="6" placeholder="New Password * (6+ chars)" />
         <button type="submit" class="btn btn-success btn-lg">${icon('key', 16)} Update Password</button>
       </form>
     `;
@@ -2702,7 +2839,7 @@ function bindSettingsControls() {
         new_password: document.getElementById('cp-new').value
       });
       closeModal('modal-khata');
-      showToast('Your password has been updated!');
+      showToast('Password updated!');
     });
   });
 
@@ -2735,7 +2872,7 @@ function bindSettingsControls() {
     try {
       await window.ThermalEngine.connectEscPosSerial();
       renderHeader();
-      showToast('Direct USB/Serial ESC/POS Mini Printer Connected!');
+      showToast('Direct USB/Serial ESC/POS Connected!');
     } catch (err) {
       showToast(err.message, '#f59e0b');
     }
@@ -2747,7 +2884,7 @@ function bindSettingsControls() {
     } else {
       openSaleSlipModal({
         receipt_no: 'RCP-TEST-001',
-        created_at: '2026-12-23 12:30:00',
+        created_at: '2026-12-25 12:30:00',
         customer_name: 'Sample Customer',
         cashier_name: State.user?.full_name || 'Owner Counter',
         items_count: 2,
@@ -2771,10 +2908,10 @@ function bindSettingsControls() {
   });
 
   document.getElementById('btn-reset-fresh').addEventListener('click', async () => {
-    if (!confirm('Clear all items/sales in your shop and start empty? (Your Registered Shop Name, Staff Accounts, Custom Categories & Printer Settings will be kept!)')) return;
+    if (!confirm('Reset all items and sales in your shop? (Your Shop Name, Staff Accounts & Categories will be kept.)')) return;
     await api('/api/reset-fresh', 'POST');
     await loadBootstrap();
-    showToast('Shop records cleared! Your Shop Account & Settings are ready for live billing.');
+    showToast('Shop records cleared!');
   });
 
   const restoreBtn = document.getElementById('btn-restore-backup');
@@ -2790,7 +2927,7 @@ function bindSettingsControls() {
         const parsed = JSON.parse(text);
         const res = await api('/api/restore', 'POST', parsed);
         await loadBootstrap();
-        showToast(`Restored ${res.restoredItems} items & ${res.restoredSales} sales (including photos)!`);
+        showToast(`Restored ${res.restoredItems} items & ${res.restoredSales} sales!`);
       } catch (err) {
         showToast(`Restore failed: ${err.message}`, '#ef4444');
       }
@@ -2799,10 +2936,11 @@ function bindSettingsControls() {
 }
 
 // ============================================================================
-// INITIALIZE APPLICATION & CHECK AUTH STATUS FIRST!
+// INITIALIZE APPLICATION
 // ============================================================================
 document.addEventListener('DOMContentLoaded', async () => {
   hydrateStaticIcons();
+  initRealtimeVisualEngine();
   document.documentElement.setAttribute('data-theme', State.theme);
   bindAuthPortalControls();
   bindTopUtilityControls();
@@ -2826,7 +2964,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       await loadBootstrap();
       connectLiveEvents();
     } else {
-      // ALWAYS require Registration (on fresh install) or Sign In first!
       showAuthPortal(status.has_registered_shops ? 'login' : 'register', status.has_registered_shops);
     }
   } catch {

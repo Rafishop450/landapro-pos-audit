@@ -198,7 +198,7 @@ window.ThermalEngine = (() => {
         <div class="t-divider"></div>
         <div class="t-center" style="font-size:10px;">
           ${escapeHtml(settings.receipt_footer_note || 'Thank you for shopping with us!')}
-          <div style="margin-top:4px;font-weight:800;letter-spacing:0.4px;">VERIFIED BY LANDAPRO POS</div>
+          <div style="margin-top:4px;font-weight:800;letter-spacing:0.4px;">VERIFIED BY RAFI POS OS</div>
         </div>
       </div>
     `;
@@ -272,7 +272,7 @@ window.ThermalEngine = (() => {
           <tr><td>Active Rack Stock:</td><td class="t-right">${report.live_inventory_audit.available_units} pcs</td></tr>
         </table>
         <div class="t-divider"></div>
-        <div class="t-center" style="font-size:10px;font-weight:800;">VERIFIED BY LANDAPRO AUTO-AUDIT</div>
+        <div class="t-center" style="font-size:10px;font-weight:800;">VERIFIED BY RAFI AUTO-AUDIT</div>
       </div>
     `;
   }

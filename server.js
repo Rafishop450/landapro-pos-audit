@@ -248,7 +248,7 @@ function buildShopBackupObject(shopId) {
 
   return {
     exported_at: formatLocalDateTime(),
-    app: 'LandaPro POS & Auto-Audit OS v3',
+    app: 'Rafi Shop POS & Auto-Audit OS v3.5',
     shop_id: sid,
     settings: getSettings(sid),
     categories: getCategories(sid),
@@ -313,7 +313,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'LandaPro POS & Auto-Audit OS v3',
+        app: 'Rafi Shop POS & Auto-Audit OS v3',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
         has_registered_shops: hasAnyRegisteredUsers()
@@ -1450,7 +1450,7 @@ const server = http.createServer(async (req, res) => {
       if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can restore database backups' });
       const snap = await readJsonBody(req, 60 * 1024 * 1024);
       if (!snap || typeof snap !== 'object' || (!Array.isArray(snap.items) && !snap.settings)) {
-        return sendJson(res, 400, { ok: false, error: 'Invalid LandaPro backup JSON file' });
+        return sendJson(res, 400, { ok: false, error: 'Invalid Rafi POS backup JSON file' });
       }
 
       db.exec('BEGIN');
@@ -1611,7 +1611,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   const lan = getLanUrls(PORT);
   console.log(`\n========================================================`);
-  console.log(`  LANDAPRO POS, AUTH, MINI-SLIP PRINTER & AUTO-AUDIT v3`);
+  console.log(`  RAFI SHOP POS, AUTH, MINI-SLIP PRINTER & AUTO-AUDIT v3.5`);
   console.log(`  Counter PC URL : http://localhost:${PORT}`);
   if (lan.length > 0) {
     console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);

@@ -805,6 +805,12 @@
               </div>
               <div class="backup-panel" id="backup-panel">
                 <p id="storage-warning" hidden>Temporary hosting. A restart or idle shutdown can erase accounts and records. Save a copy outside Render before closing the shop.</p>
+                <div id="cloud-recovery" hidden>
+                  <strong>PostgreSQL storage</strong>
+                  <p id="daily-copy-status" role="status"></p>
+                  <button type="button" class="btn btn-ghost" id="download-daily" hidden>Download recovery copy</button>
+                  <p>One recovery copy stays in the same database. It updates after the first change of the day and at day close. Keep a separate copy on your device.</p>
+                </div>
                 <p>Back up inventory, photos, receipts, balances, expenses and day closes. Account logins and the counter PIN are excluded. Keep exports private.</p>
                 <button id="auto-copy" type="button" class="btn btn-success">Choose backup folder</button>
                 <p id="copy-status" role="status">Automatic copies run while this tab stays open. Choose a private folder on this device.</p>

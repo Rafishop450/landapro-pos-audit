@@ -221,6 +221,10 @@ async function writeCopy(){
     showToast('Automatic backup stopped. Check Settings.','#c44');
   }finally{saving=false;if(queued){queued=false;copySoon();}}
 }
+function showDailyCopy(savedAt){
+  $('download-daily').hidden=!savedAt;
+  $('daily-copy-status').textContent=savedAt ? 'Recovery copy saved '+savedAt : 'No recovery copy yet. Export a backup for the latest records.';
+}
 function bindRetailControls(){
   $('daily-hub').onclick=e=>{
     const b=e.target.closest('button');if(!b)return;
@@ -235,18 +239,22 @@ function bindRetailControls(){
   $('form-settings').addEventListener('input',()=>State.settingsEdited=true);
   $('customer-filter').oninput=renderOperationsTab;$('only-due').onchange=renderOperationsTab;
   $('download-stock').onclick=exportStock;
-  document.querySelector('a[href="/api/backup"]').addEventListener('click',async e=>{
+  $('download-daily').onclick=()=>exportCopy(true);
+  document.querySelector('a[href="/api/backup"]').addEventListener('click',e=>{
     e.preventDefault();
+    exportCopy(false);
+  });
+  async function exportCopy(daily){
     try {
-      const snap=await api('/api/backup');
+      const snap=await api(daily?'/api/backup?copy=daily':'/api/backup');
       if(snap.workspace_key!==State.shop?.workspace_key) return;
       const a=document.createElement('a');
-      a.download=shopFileName(snap.settings.shop_name)+'-backup-'+snap.exported_at.slice(0,10)+'.json';
-      a.href=URL.createObjectURL(new Blob([JSON.stringify(snap,null,2)],{type:'application/json'}));
+      a.download=shopFileName(snap.settings.shop_name)+(daily?'-recovery-':'-backup-')+snap.exported_at.slice(0,10)+'.json';
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(snap)],{type:'application/json'}));
       a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href),5000);
     } catch(err) { showToast(err.message,'#bc3d34'); }
-  });
+  }
   if(!window.showDirectoryPicker){
     $('auto-copy').hidden=true;
     $('copy-status').textContent='This browser supports manual exports. For folder backups, use desktop Chromium over HTTPS.';

@@ -3,9 +3,11 @@ services:
     name: landapro-pos-audit
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
+      - key: POS_DATABASE_URL
+        sync: false
       - key: NODE_VERSION
         value: 22.20.0

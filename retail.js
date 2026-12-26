@@ -12,7 +12,7 @@ function syncState(msg){
 function startRetailSession(){
   syncState('Connecting');
   const user=State.user;
-  draftKey=['rafi4',user.id,user.login_id,State.shop?.created_at,State.shop?.id].join('/');
+  draftKey='retail:draft:'+workspaceScope();
   let saved;
   try { saved=JSON.parse(sessionStorage.getItem(draftKey)); } catch {}
   State.heldCarts=saved?.held||[];
@@ -182,13 +182,21 @@ function openTask(key,day){
     switchTab('audit');
   } else switchTab(key);
 }
+function shopFileName(label) {
+  const slug=String(label||'').normalize('NFC').replace(/[^\p{L}\p{N}\p{M}_-]+/gu,'-').replace(/^-+|-+$/g,'');
+  return Array.from(slug).slice(0,60).join('') || 'shop-'+(State.shop?.id||'export');
+}
+function csvCell(value){
+  const txt=String(value??'');
+  const prefix=typeof value==='string' && /^\s*[=+@-]/.test(txt) ? "'" : '';
+  return '"'+prefix+txt.replaceAll('"','""')+'"';
+}
 function exportStock(){
-  const keys=['sku','title','category','rack_location','qty_available','asking_price',...isRestrictedView()?[]:['cost_price'],'status'];
-  const cell=v=>{const txt=String(v??'');return '"'+(/^[\s]*[=+@-]/.test(txt)?"'":'')+txt.replaceAll('"','""')+'"';};
-  const csv=[keys,...State.exportRows.map(row=>keys.map(k=>row[k]))].map(row=>row.map(cell).join(',')).join('\r\n');
+  const keys=['shop_name','sku','title','category','rack_location','qty_available','asking_price',...isRestrictedView()?[]:['cost_price'],'status'];
+  const csv=[keys,...State.exportRows.map(row=>keys.map(k=>k==='shop_name'?shopLabel():row[k]))].map(row=>row.map(csvCell).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
-  a.download='stock-'+State.today+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  a.download=shopFileName(shopLabel())+'-stock-'+State.today+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
 function copySoon(){
   if(!folder||!State.authenticated||!['OWNER','MANAGER'].includes(State.user?.role))return;
@@ -201,11 +209,9 @@ async function writeCopy(){
   saving=true;
   const destination=folder;
   try{
-    const response=await fetch('/api/backup',{cache:'no-store'});
-    if(!response.ok)throw Error('Export failed');
-    const snap=await response.json();
-    if(!snap.exported_at||snap.shop_id!==State.shop.id||destination!==folder)return;
-    const name='Rafi-'+State.shop.id+'-'+snap.exported_at.slice(0,10)+'-'+State.copySession+'.json';
+    const snap=await api('/api/backup');
+    if(!snap.exported_at||snap.workspace_key!==State.shop?.workspace_key||destination!==folder)return;
+    const name=shopFileName(snap.settings.shop_name)+'-backup-'+snap.exported_at.slice(0,10)+'-'+State.copySession+'.json';
     const file=await destination.getFileHandle(name,{create:true});
     const out=await file.createWritable();await out.write(JSON.stringify(snap));await out.close();
     $('copy-status').textContent='Saved '+snap.exported_at+' · '+snap.sales.length+' receipts · '+snap.items.length+' items. Keep this tab open.';
@@ -229,6 +235,18 @@ function bindRetailControls(){
   $('form-settings').addEventListener('input',()=>State.settingsEdited=true);
   $('customer-filter').oninput=renderOperationsTab;$('only-due').onchange=renderOperationsTab;
   $('download-stock').onclick=exportStock;
+  document.querySelector('a[href="/api/backup"]').addEventListener('click',async e=>{
+    e.preventDefault();
+    try {
+      const snap=await api('/api/backup');
+      if(snap.workspace_key!==State.shop?.workspace_key) return;
+      const a=document.createElement('a');
+      a.download=shopFileName(snap.settings.shop_name)+'-backup-'+snap.exported_at.slice(0,10)+'.json';
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(snap,null,2)],{type:'application/json'}));
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+    } catch(err) { showToast(err.message,'#bc3d34'); }
+  });
   if(!window.showDirectoryPicker){
     $('auto-copy').hidden=true;
     $('copy-status').textContent='This browser supports manual exports. For folder backups, use desktop Chromium over HTTPS.';

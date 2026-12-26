@@ -6,8 +6,8 @@ const {randomUUID}=require('node:crypto');
 const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
 const {once}=require('node:events');
 const {setTimeout:delay}=require('node:timers/promises');
-test('Rafi Shop workflow checks',async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rafi-test-'));
+test('Retail POS workflow checks',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'retail-test-'));
   const port=32000+Math.floor(Math.random()*10000);
   const base='http://127.0.0.1:'+port;
   const proc=spawn(process.execPath,['--no-warnings','server.js'],{cwd:__dirname,env:{...process.env,DATA_DIR:dir,PORT:String(port),RENDER:''},stdio:['ignore','pipe','inherit']});
@@ -116,6 +116,53 @@ test('Rafi Shop workflow checks',async t=>{
     const folder=path.join(dir,'backups');
     const copy=JSON.parse(fs.readFileSync(path.join(folder,fs.readdirSync(folder)[0])));
     assert.equal(copy.day_closures.length,1);assert.equal(copy.sales.length,restored.sales.length);
+  });
+  await t.test('Two shop profiles, ledgers and backups remain independent',async()=>{
+    const second=client();
+    const login={login_id:'second-owner',password:randomUUID()};
+    const profile={shop_name:'Tea & Textiles',full_name:'Second Owner',currency:'AED',shop_address:'Market Square',shop_phone:'00122',...login};
+    const original=await get(), a=await api('backup');
+    await second('auth/register',profile);
+    const b=await second('bootstrap');
+    assert.notEqual(b.shop.workspace_key, original.shop.workspace_key);
+    assert.equal(b.settings.shop_name,profile.shop_name);
+    assert.equal(b.settings.shop_address,profile.shop_address);
+    assert.equal(b.settings.shop_phone,profile.shop_phone);
+    assert.equal(b.settings.shop_tagline,'');
+    assert.equal(b.settings.currency,'AED');
+    for (const k of ['items','lots','customers','expenses','recentSales']) assert.equal(b[k].length,0,k);
+    assert.equal(b.todayAudit.payments_and_drawer.expected_cash_in_drawer,0);
+    assert.equal(b.staff.length,1);
+    assert.equal(b.closedToday,false);
+    const sku=original.items[0].sku;
+    const item=(await second('items',{title:'Fresh tea box',sku,asking_price:14,qty:6})).items[0];
+    const ticket=(await second('sales',{items:[{item_id:item.id,qty:2}]})).sale;
+    assert.equal(ticket.grand_total,28);
+    assert.equal(ticket.receipt_no,a.sales[0].receipt_no);
+    assert.equal((await second('sales/'+ticket.receipt_no)).sale.items[0].title,'Fresh tea box');
+    assert.notEqual((await api('sales/'+ticket.receipt_no)).sale.items[0].title,'Fresh tea box');
+    assert.equal((await get()).todayAudit.pnl.net_sales_revenue,original.todayAudit.pnl.net_sales_revenue);
+    const snapshot=await second('backup');
+    await second('settings',{shop_name:'Tea Shop',shop_address:'',shop_phone:''},'PUT');
+    await second('restore',snapshot);
+    await second('auth/logout',{});
+    await second('auth/login',login);
+    const active=await second('bootstrap');
+    assert.equal(active.shop.shop_name,'Tea Shop');
+    assert.equal(active.settings.shop_name,'Tea Shop');
+    assert.equal(active.settings.shop_address,'');
+    assert.equal(active.shop.shop_phone,'');
+    assert.equal(active.todayAudit.pnl.net_sales_revenue,28);
+    await second('restore',a,'POST',400);
+    assert.equal((await second('bootstrap')).todayAudit.pnl.net_sales_revenue,28);
+    assert.equal((await get()).settings.shop_name,original.settings.shop_name);
+  });
+  await t.test('A previous format 4 export still works with the same shop name',async()=>{
+    const snap=await api('backup');
+    delete snap.workspace_key;
+    snap.app='Shop POS 4';
+    await api('restore',snap);
+    assert.equal((await get()).settings.shop_name,snap.settings.shop_name);
   });
   await t.test('Recovery and fresh start on isolated test records',async()=>{
     const new_password=randomUUID();await api('auth/logout',{});

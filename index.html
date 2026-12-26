@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d302a" />
-  <title>Rafi Shop POS • Retail workspace</title>
+  <title>Retail POS • Shop access</title>
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/retail.css" />
 </head>
@@ -20,13 +20,13 @@
   <div id="auth-portal" class="auth-portal" style="display:none;">
     <div class="auth-shell" id="auth-shell-box">
       <div class="store-photo">
-        <div class="wordmark"><span id="auth-brand-icon"></span> Rafi <b>POS</b></div>
+        <div class="wordmark"><span id="auth-brand-icon"></span> Retail <b>POS</b></div>
         <div class="photo-caption"><small>RETAIL WORKSPACE</small><h1>From the first sale<br>to the last receipt.</h1></div>
-        <div class="sample-paper" hidden><small>Receipt preview</small><strong id="preview-slip-shopname">RAFI SHOP</strong><span id="preview-slip-address">58MM • 80MM THERMAL</span>
+        <div class="sample-paper" hidden><small>Receipt preview</small><strong id="preview-slip-shopname" dir="auto">Your shop</strong><span id="preview-slip-address">58MM • 80MM THERMAL</span>
           <div>Sample total <b id="preview-slip-currency">Rs. 3,850</b></div></div>
       </div>
       <div class="auth-form-pane">
-        <div class="compact-brand"><span data-icon="layers"></span> Rafi POS</div>
+        <div class="compact-brand"><span data-icon="layers"></span> Retail POS</div>
         <div id="auth-welcome-banner" style="margin-bottom:16px;">
           <div style="font-size:22px;font-weight:800;letter-spacing:-0.35px;" role="heading" aria-level="2" id="auth-heading">Sign In to Your Shop</div>
           <div style="font-size:12.8px;color:var(--text-muted);margin-top:4px;" id="auth-subheading">Access your POS terminal, thermal printer, and live audits.</div>
@@ -42,7 +42,7 @@
         <form id="form-auth-login" style="display:flex;flex-direction:column;gap:14px;">
           <div>
             <label for="login-id" style="font-size:11px;color:var(--text-muted);font-weight:700;letter-spacing:0.4px;display:block;margin-bottom:5px;">EMAIL, USERNAME, OR PHONE *</label>
-            <input type="text" id="login-id" class="input" style="width:100%;padding:11.5px 13px;" required placeholder="e.g. rafi@shop.com or owner" autocomplete="username" />
+            <input type="text" id="login-id" class="input" style="width:100%;padding:11.5px 13px;" required placeholder="Email, username or phone" autocomplete="username" />
           </div>
           <div>
             <label for="login-password" style="font-size:11px;color:var(--text-muted);font-weight:700;letter-spacing:0.4px;display:flex;justify-content:space-between;margin-bottom:5px;">
@@ -63,18 +63,18 @@
         <!-- FORM 2: REGISTER NEW SHOP -->
         <form id="form-auth-register" style="display:none;flex-direction:column;gap:11px;">
           <div>
-            <label for="reg-shop-name" style="font-size:11px;color:var(--success-text);font-weight:800;letter-spacing:0.4px;display:block;margin-bottom:4px;">SHOP NAME *</label>
-            <input type="text" autocomplete="organization" id="reg-shop-name" class="input" style="width:100%;padding:10.5px 13px;font-size:14.5px;font-weight:700;border-color:var(--success);" required placeholder="e.g. Rafi Imported Blanket &amp; Landa House" />
+            <label for="reg-shop-name" style="font-size:11px;color:var(--success-text);font-weight:800;letter-spacing:0.4px;display:block;margin-bottom:4px;">SHOP OR COMPANY NAME *</label>
+            <input type="text" autocomplete="organization" id="reg-shop-name" dir="auto" class="input" style="width:100%;padding:10.5px 13px;font-size:14.5px;font-weight:700;border-color:var(--success);" required placeholder="Your shop or company name" />
           </div>
 
           <div class="auth-grid-2">
             <div>
               <label for="reg-full-name" style="font-size:10.8px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">OWNER FULL NAME *</label>
-              <input type="text" autocomplete="name" id="reg-full-name" class="input" style="width:100%;" required placeholder="Full Name" />
+              <input type="text" autocomplete="name" id="reg-full-name" class="input" style="width:100%;" required placeholder="Your full name" />
             </div>
             <div>
               <label for="reg-login-id" style="font-size:10.8px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">LOGIN ID (EMAIL / USER) *</label>
-              <input type="text" id="reg-login-id" class="input" style="width:100%;" required placeholder="e.g. rafi@shop.com" autocomplete="username" />
+              <input type="text" id="reg-login-id" class="input" style="width:100%;" required placeholder="Username or email" autocomplete="username" />
             </div>
           </div>
 
@@ -96,11 +96,11 @@
           <div class="auth-grid-2">
             <div>
               <label for="reg-shop-phone" style="font-size:10.8px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">SHOP PHONE / WHATSAPP</label>
-              <input type="text" autocomplete="tel" id="reg-shop-phone" class="input mono" style="width:100%;" placeholder="0300-1234567" />
+              <input type="text" autocomplete="tel" id="reg-shop-phone" class="input mono" style="width:100%;" placeholder="Phone number" />
             </div>
             <div>
               <label for="reg-shop-address" style="font-size:10.8px;color:var(--text-muted);font-weight:700;display:block;margin-bottom:4px;">SHOP ADDRESS</label>
-              <input type="text" id="reg-shop-address" class="input" style="width:100%;" placeholder="Shop #12, Main Market" />
+              <input type="text" autocomplete="street-address" id="reg-shop-address" class="input" style="width:100%;" placeholder="Shop address" />
             </div>
           </div>
 
@@ -131,7 +131,7 @@
 
           <label style="display:flex;align-items:center;gap:9px;font-size:12px;color:var(--text-soft);background:var(--bg-input);padding:9px 12px;border-radius:10px;border:1px solid var(--border);cursor:pointer;">
             <input type="checkbox" id="reg-load-sample" style="width:16px;height:16px;" />
-            <span>Start with demo stock and sample lots</span>
+            <span>Use sample stock, lots, opening cash and sales goal</span>
           </label>
 
           <button type="submit" class="btn btn-success btn-lg">
@@ -170,7 +170,7 @@
       <div class="brand-wrap">
         <div class="brand-logo" id="brand-logo-icon"></div>
         <div>
-          <div class="brand-title" id="top-shop-name">RAFI SHOP</div>
+          <div class="brand-title" id="top-shop-name" dir="auto"></div>
           <div class="brand-sub">
             <span style="display:inline-flex;align-items:center;gap:6px;"><i class="live-dot" id="net-live-dot"></i> <span id="net-status-text">Connecting</span></span>
             <span>•</span>
@@ -182,7 +182,7 @@
       </div>
 
       <nav class="nav-tabs" id="main-nav" aria-label="Shop">
-        <div class="wordmark"><span data-icon="layers"></span> Rafi <b>POS</b></div>
+        <div class="wordmark" id="shop-brand"><span id="shop-initials" aria-hidden="true"></span><b id="nav-shop-name" dir="auto"></b></div>
         <button class="nav-btn owner-only-tab" data-tab="today"><span data-icon="layers"></span>Today</button>
         <button class="nav-btn active" data-tab="pos"><span data-icon="pos"></span> <span class="nav-lbl-full">Checkout</span><span class="nav-lbl-short">POS</span> <span class="kbd-hint">F1</span></button>
         <button class="nav-btn" data-tab="snap"><span data-icon="camera"></span> <span class="nav-lbl-full">Snap &amp; Price</span><span class="nav-lbl-short">Snap</span> <span class="kbd-hint">F2</span></button>
@@ -216,10 +216,10 @@
         <button type="button" class="icon-pill-btn" id="btn-toggle-lock" title="Quick Counter PIN Lock"></button>
 
         <div class="user-profile-pill">
-          <span class="user-avatar" id="hdr-user-avatar">OW</span>
+          <span class="user-avatar" id="hdr-user-avatar"></span>
           <div style="line-height:1.15;">
-            <div style="font-size:12px;font-weight:800;" id="hdr-user-name">Owner</div>
-            <div style="font-size:9.5px;color:#38bdf8;font-weight:800;" id="hdr-user-role">OWNER</div>
+            <div style="font-size:12px;font-weight:800;" id="hdr-user-name"></div>
+            <div style="font-size:9.5px;color:#38bdf8;font-weight:800;" id="hdr-user-role"></div>
           </div>
           <button type="button" class="icon-pill-btn" id="btn-logout" title="Sign Out" style="width:30px;height:30px;border-radius:50%;margin-left:2px;"><span data-icon="logout"></span></button>
         </div>
@@ -553,11 +553,11 @@
             <form id="form-add-lot" style="display:grid;grid-template-columns:1fr 1fr;gap:11px;">
               <div style="grid-column:span 2;">
                 <label for="lot-name" style="font-size:11px;color:var(--text-muted);font-weight:700;">BALE / LOT TITLE *</label>
-                <input type="text" id="lot-name" class="input" style="width:100%;" required placeholder="e.g. Korean 2-Ply Mink Blankets 100kg Bale" />
+                <input type="text" id="lot-name" class="input" style="width:100%;" required placeholder="e.g. New arrivals, lot 1" />
               </div>
               <div>
                 <label for="lot-supplier" style="font-size:11px;color:var(--text-muted);font-weight:700;">SUPPLIER / DEPOT</label>
-                <input type="text" id="lot-supplier" class="input" style="width:100%;" placeholder="e.g. Shershah / Quetta Depot" />
+                <input type="text" id="lot-supplier" class="input" style="width:100%;" placeholder="Supplier name" />
               </div>
               <div>
                 <label for="lot-category" style="font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;font-weight:700;">
@@ -708,8 +708,8 @@
             </div>
             <form id="form-settings" style="display:grid;grid-template-columns:1fr 1fr;gap:11px;">
               <div style="grid-column:span 2;">
-                <label for="set-shop-name" style="font-size:11px;color:var(--text-muted);font-weight:700;">REGISTERED SHOP NAME</label>
-                <input type="text" id="set-shop-name" class="input" style="width:100%;" required />
+                <label for="set-shop-name" style="font-size:11px;color:var(--text-muted);font-weight:700;">SHOP OR COMPANY NAME</label>
+                <input type="text" id="set-shop-name" dir="auto" class="input" style="width:100%;" required />
               </div>
               <div style="grid-column:span 2;">
                 <label for="set-shop-tagline" style="font-size:11px;color:var(--text-muted);font-weight:700;">SHOP TAGLINE</label>
@@ -729,11 +729,11 @@
               </div>
               <div>
                 <label for="set-opening-float" style="font-size:11px;color:var(--text-muted);font-weight:700;">OPENING CASH FLOAT</label>
-                <input type="number" id="set-opening-float" class="input mono" style="width:100%;" />
+                <input type="number" min="0" id="set-opening-float" class="input mono" style="width:100%;" />
               </div>
               <div>
                 <label for="set-daily-target" style="font-size:11px;color:var(--text-muted);font-weight:700;">DAILY SALES GOAL</label>
-                <input type="number" id="set-daily-target" class="input mono" style="width:100%;" placeholder="18000" />
+                <input type="number" min="0" id="set-daily-target" class="input mono" style="width:100%;" placeholder="Optional" />
               </div>
               <div>
                 <label for="set-cost-ratio" style="font-size:11px;color:var(--text-muted);font-weight:700;">AUTO-COST RATIO (0.42 = 42%)</label>
@@ -793,9 +793,10 @@
 
             <div class="panel spotlight-card">
               <div class="panel-header">
-                <div class="panel-title"><span class="title-icon-box" data-icon="phone"></span> Mobile Camera Sync Endpoint</div>
+                <div class="panel-title"><span class="title-icon-box" data-icon="phone"></span> Use another device</div>
               </div>
-              <div id="lan-urls-box" class="mono" style="background:var(--bg-input);border:1px solid #38bdf8;padding:11px 14px;border-radius:10px;color:#38bdf8;font-size:13.5px;font-weight:700;"></div>
+              <p class="fine">Open the sign-in link on your phone and use the same shop account to sync stock photos.</p>
+              <div id="lan-urls-box"></div>
             </div>
 
             <div class="panel spotlight-card">

@@ -1,5 +1,5 @@
 // ============================================================================
-// LANDAPRO MINI THERMAL SLIP PRINTER ENGINE v2
+// MINI THERMAL SLIP PRINTER ENGINE
 //   - 58mm Mini Thermal Slip & 80mm Restaurant POS Slip & Express Token
 //   - Direct WebSerial Raw ESC/POS Hardware Thermal Printing (Auto-Cut & Drawer Kick)
 //   - Offline Code-128 SVG Barcode + High-DPI PNG Receipt Image Exporter + WhatsApp
@@ -104,7 +104,7 @@ window.ThermalEngine = (() => {
         ${refundedBanner}
         ${sale.returns?.length ? '<div class="t-center">Returned '+fmtMoney(sale.returns.reduce((sum,r)=>sum+r.amount,0),cur)+'</div>' : ''}
         <div class="t-center">
-          <div class="t-shop-title">${escapeHtml(settings.shop_name || 'LANDA MAAL SMART STORE')}</div>
+          <div class="t-shop-title">${escapeHtml(settings.shop_name || 'Your shop')}</div>
           ${!isExpress && settings.shop_tagline ? `<div style="font-size:10.5px;">${escapeHtml(settings.shop_tagline)}</div>` : ''}
           ${settings.shop_address ? `<div style="font-size:10.5px;">${escapeHtml(settings.shop_address)}</div>` : ''}
           ${settings.shop_phone ? `<div class="t-bold" style="font-size:11px;">TEL / WA: ${escapeHtml(settings.shop_phone)}</div>` : ''}
@@ -201,7 +201,7 @@ window.ThermalEngine = (() => {
         <div class="t-divider"></div>
         <div class="t-center" style="font-size:10px;">
           ${escapeHtml(settings.receipt_footer_note || 'Thank you for shopping with us!')}
-          <div style="margin-top:4px;font-weight:800;letter-spacing:0.4px;">VERIFIED BY RAFI POS OS</div>
+          <div style="margin-top:4px;font-weight:800;letter-spacing:0.4px;">${escapeHtml(settings.shop_name || '')}</div>
         </div>
       </div>
     `;
@@ -214,7 +214,7 @@ window.ThermalEngine = (() => {
 
     const blocks = list.map((it, i) => `
       <div style="${i > 0 ? 'border-top:2px dashed #000;padding-top:10px;margin-top:10px;' : ''}" class="t-center">
-        <div style="font-size:10.5px;font-weight:800;">${escapeHtml(settings.shop_name || 'LANDA BAZAAR')}</div>
+        <div style="font-size:10.5px;font-weight:800;">${escapeHtml(settings.shop_name || 'Your shop')}</div>
         <div style="font-size:11.8px;font-weight:800;margin:2px 0;">${escapeHtml(it.title)}</div>
         <div style="font-size:10px;">${escapeHtml(it.category)} • ${escapeHtml(it.grade)} • ${escapeHtml(it.size_label || 'Free')}</div>
         <div style="border:2px solid #000;padding:4px;margin:5px auto;font-size:17px;font-weight:900;">
@@ -236,7 +236,7 @@ window.ThermalEngine = (() => {
     return `
       <div class="thermal-paper ${widthClass}">
         <div class="t-center">
-          <div class="t-shop-title">${escapeHtml(settings.shop_name || 'LANDA BAZAAR')}</div>
+          <div class="t-shop-title">${escapeHtml(settings.shop_name || 'Your shop')}</div>
           <div class="t-savings-banner">AUTOMATED AUDIT Z-REPORT SLIP</div>
           <div style="font-size:10.8px;">Window: <strong>${escapeHtml(report.period.start_date)}</strong> to <strong>${escapeHtml(report.period.end_date)}</strong></div>
           <div style="font-size:10px;">Generated: ${escapeHtml(report.period.generated_at)}</div>
@@ -275,7 +275,7 @@ window.ThermalEngine = (() => {
           <tr><td>Active Rack Stock:</td><td class="t-right">${report.live_inventory_audit.available_units} pcs</td></tr>
         </table>
         <div class="t-divider"></div>
-        <div class="t-center" style="font-size:10px;font-weight:800;">VERIFIED BY RAFI AUTO-AUDIT</div>
+        <div class="t-center" style="font-size:10px;font-weight:800;">${escapeHtml(settings.shop_name || '')}</div>
       </div>
     `;
   }
@@ -285,7 +285,10 @@ window.ThermalEngine = (() => {
     const cur = settings.currency || 'Rs.';
     const w = 440;
     const itemLines = (sale.items || []).length;
-    const h = 610 + itemLines * 64;
+    const name = String(settings.shop_name || 'Your shop');
+    const heading=[name, settings.shop_tagline, settings.shop_address,settings.shop_phone && 'Ph/WA: '+settings.shop_phone].filter(Boolean);
+    const footer=String(settings.receipt_footer_note || 'Thank you for shopping with us!');
+    const h = 620 + itemLines * 64 + Math.ceil(footer.length/20)*18 + heading.reduce((sum,line)=>sum+Math.ceil(String(line).length/18)*24,0);
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -298,11 +301,19 @@ window.ThermalEngine = (() => {
     let y = 34;
     ctx.font = '900 18px Consolas, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText((settings.shop_name || 'LANDA MAAL SMART STORE').slice(0, 32), w / 2, y);
-    y += 20;
-    ctx.font = '600 12px Consolas, monospace';
-    if (settings.shop_address) { ctx.fillText(settings.shop_address.slice(0, 44), w / 2, y); y += 17; }
-    if (settings.shop_phone) { ctx.fillText(`Ph/WA: ${settings.shop_phone}`, w / 2, y); y += 18; }
+    for (const [index,value] of heading.entries()) {
+      if(index) ctx.font='600 12px Consolas, monospace';
+      let line='';
+      for (const ch of String(value)) {
+        if (line && ctx.measureText(line+ch).width > w-46) {
+          ctx.fillText(line,w/2,y); y+=index?17:22;
+          line='';
+        }
+        line+=ch;
+      }
+      ctx.fillText(line,w/2,y);
+      y+=index?17:22;
+    }
 
     const drawDash = () => {
       ctx.beginPath();
@@ -390,14 +401,23 @@ window.ThermalEngine = (() => {
     ctx.fillText(clean, w / 2, y);
     y += 20;
     ctx.font = '500 11px Consolas, monospace';
-    ctx.fillText((settings.receipt_footer_note || 'Thank you for shopping!').slice(0, 48), w / 2, y);
+    let footerLine='';
+    for (const c of footer) {
+      if (footerLine && ctx.measureText(footerLine+c).width>w-44) {
+        ctx.fillText(footerLine,w/2,y);
+        footerLine='';
+        y+=16;
+      }
+      footerLine+=c;
+    }
+    ctx.fillText(footerLine,w/2,y);
 
     const a = document.createElement('a');
     const trimmed=document.createElement('canvas');
     trimmed.width=w; trimmed.height=Math.min(h,y+20);
     trimmed.getContext('2d').drawImage(canvas,0,0);
     a.href = trimmed.toDataURL('image/png');
-    a.download = `${sale.receipt_no}_slip.png`;
+    a.download = `${shopFileName(name)}_${sale.receipt_no}_slip.png`;
     a.click();
   }
 
@@ -447,8 +467,9 @@ window.ThermalEngine = (() => {
     pushBytes(0x1B, 0x70, 0x00, 0x19, 0xFA);
 
     pushBytes(0x1B, 0x61, 0x01, 0x1B, 0x45, 0x01, 0x1D, 0x21, 0x10);
-    pushText(`${settings.shop_name || 'LANDA MAAL STORE'}\n`);
+    pushText(`${settings.shop_name || 'Your shop'}\n`);
     pushBytes(0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00);
+    if (settings.shop_tagline) pushText(settings.shop_tagline+'\n');
     if (settings.shop_address) pushText(`${settings.shop_address}\n`);
     if (settings.shop_phone) pushText(`Ph: ${settings.shop_phone}\n`);
     pushText(dline);
@@ -496,7 +517,9 @@ window.ThermalEngine = (() => {
   function buildWhatsAppReceiptUrl(sale, settings = {}) {
     const cur = settings.currency || 'Rs.';
     const lines = [
-      `*${settings.shop_name || 'LANDA MAAL SMART STORE'}*`,
+      `*${settings.shop_name || 'Your shop'}*`,
+      settings.shop_address,
+      settings.shop_phone,
       `Receipt: *${sale.receipt_no}*`,
       `Date: ${(sale.created_at || '').slice(0, 16)}`,
       `------------------------`,

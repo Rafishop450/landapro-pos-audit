@@ -1,4 +1,10 @@
-# Rafi Shop POS 4.0
+# Retail POS 4.1
+
+The public entry screen is neutral. Each registration creates an independent shop with a unique login ID. A separate registration creates another business. To share inventory and sales with a colleague, the owner adds a staff login in Settings.
+
+The registered business name appears on the counter, receipts, product tags, reports, exports and backup filenames. Change business details in Settings. An empty shop starts at zero cash with no target or sales policy. Set the opening drawer amount, sales goal and exchange terms before selling. Starter data is optional.
+
+Sign out before changing shops on a shared device. Signing out clears the active drafts and signed-in screens in other tabs. Use separate browser profiles if two shops need to stay open at once. A backup restore leaves the current profile, contact details, currency and receipt notes in place. On a replacement server register the matching business name and currency before restoring a backup.
 
 Run locally with Node 22.20 or newer and `npm start`. The default port is 4550. Use `npm test` to run automated checks in a disposable database.
 

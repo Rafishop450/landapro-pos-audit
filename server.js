@@ -30,6 +30,7 @@ const {
   createStaffMember,
   updateStaffMember,
   getSettings,
+  getShop,
   updateSettings,
   getCategories,
   addCustomCategory,
@@ -254,7 +255,8 @@ function buildShopBackupObject(shopId) {
 
   return {
     exported_at: formatLocalDateTime(),
-    app: 'Rafi Shop POS 4',
+    app: 'Retail POS 4.1',
+    workspace_key: getShop(sid).workspace_key,
     format_version: 4,
     shop_id: sid,
     settings: { ...getSettings(sid), owner_pin: undefined },
@@ -334,7 +336,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'Rafi Shop POS 4.0',
+        app: 'Retail POS 4.1',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
         temporaryStorage, has_registered_shops: hasAnyRegisteredUsers()
@@ -344,6 +346,11 @@ const server = http.createServer(async (req, res) => {
     // 1. Public Auth Status, Register, Login, Recover & Logout Endpoints
     const token = extractSessionToken(req);
     const auth = getSessionAuth(token);
+    // A cached tab must not write to a different shop after a shared-browser login.
+    const expected = req.headers['x-pos-workspace'];
+    if (expected && (!auth || expected !== auth.shop.workspace_key + '-' + auth.user.id)) {
+      return sendJson(res,409,{ok:false,code:'ACCOUNT_CHANGED',error:'The active account changed. Please sign in again.'});
+    }
 
     if (method === 'GET' && pathname === '/api/auth/status') {
       return sendJson(res, 200, {
@@ -1451,6 +1458,10 @@ const server = http.createServer(async (req, res) => {
     if (method === 'PUT' && pathname === '/api/settings') {
       if (!requireOwnerOrManager(auth, res)) return;
       const body = await readJsonBody(req);
+      if (body.shop_name!=null) {
+        body.shop_name=String(body.shop_name).trim();
+        if (!body.shop_name) return sendJson(res,400,{ok:false,error:'Enter a shop or company name.'});
+      }
       if (body.tax_rate_pct != null && (!validMoney(body.tax_rate_pct) || Number(body.tax_rate_pct)>100)) return sendJson(res,400,{ok:false,error:'Check the tax rate.'});
       if(body.low_stock_threshold!=null && (!Number.isInteger(Number(body.low_stock_threshold))||Number(body.low_stock_threshold)<1||Number(body.low_stock_threshold)>999))return sendJson(res,400,{ok:false,error:'Choose a stock threshold from 1 to 999.'});
       const updated = updateSettings(shopId, body, actorName);
@@ -1462,11 +1473,12 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && pathname === '/api/backup') {
       if (!requireOwnerOrManager(auth, res)) return;
       const backup = buildShopBackupObject(shopId);
-      const safeSlug = String(auth.shop.shop_name || 'landa_shop').replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase();
+      const safeSlug = String(auth.shop.shop_name).replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,72).replace(/^_+|_+$/g,'').toLowerCase() || 'shop-'+shopId;
+      const displaySlug = Array.from(auth.shop.shop_name.normalize('NFC').replace(/[^\p{L}\p{N}\p{M}_-]+/gu,'-').replace(/^-+|-+$/g,'')).slice(0,60).join('') || safeSlug;
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control':'no-store',
-        'Content-Disposition': `attachment; filename="${safeSlug}_backup_${formatLocalDate()}.json"`
+        'Content-Disposition': `attachment; filename="${safeSlug}_backup_${formatLocalDate()}.json"; filename*=UTF-8''${encodeURIComponent(displaySlug)}_backup_${formatLocalDate()}.json`
       });
       res.end(JSON.stringify(backup, null, 2));
       return;
@@ -1476,11 +1488,21 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && pathname === '/api/restore') {
       if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can restore database backups' });
       const snap = await readJsonBody(req, 60 * 1024 * 1024);
-      if (!snap?.settings || typeof snap.settings !== 'object' || !String(snap.app||'').startsWith('Rafi Shop POS') ||
+      if (!snap?.settings || typeof snap.settings !== 'object' || !/(?:^|\s)POS(?:\s|$)/i.test(String(snap.app||'')) ||
           !['categories','items','lots','sales','sale_items','expenses','customers','khata_transactions','day_closures','media_files','audit_logs'].every(k=>Array.isArray(snap[k]))) {
-        return sendJson(res, 400, { ok: false, error: 'Invalid Rafi POS backup JSON file' });
+        return sendJson(res, 400, { ok: false, error: 'Invalid shop backup file' });
       }
 
+      // An existing shop keeps its registration identity, including after a rename.
+      // A replacement server can recover an old export under the same business name.
+      const currentKey = auth.shop.workspace_key;
+      if (snap.workspace_key!==currentKey) {
+        const other = snap.workspace_key && db.prepare('SELECT 1 FROM shop_identity WHERE workspace_key=?').get(String(snap.workspace_key));
+        const comparable = name => String(name||'').normalize('NFC').trim().toLowerCase();
+        if(other || comparable(snap.settings.shop_name)!==comparable(auth.shop.shop_name)) {
+          return sendJson(res,400,{ok:false,error:'This backup belongs to a different shop. Open the matching shop before restoring.'});
+        }
+      }
       db.exec('BEGIN');
       try {
         const importedMedia = new Map();
@@ -1504,9 +1526,8 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM day_closures WHERE shop_id = ?').run(shopId);
 
         if (snap.settings && typeof snap.settings === 'object') {
-          // Keep current registered shop_name unless explicitly restoring
-          delete snap.settings.owner_pin;
-          const mergedSettings = { ...snap.settings, shop_name: snap.settings.shop_name || auth.shop.shop_name };
+          const keep = new Set(['owner_pin','shop_name','shop_tagline','shop_address','shop_phone','cashier_name','currency','receipt_header_note','receipt_footer_note']);
+          const mergedSettings = Object.fromEntries(Object.entries(snap.settings).filter(([k])=>!keep.has(k)));
           const sStmt = db.prepare('INSERT OR REPLACE INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?)');
           for (const [k, v] of Object.entries(mergedSettings)) sStmt.run(shopId, k, String(v));
         }
@@ -1649,7 +1670,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   const lan = getLanUrls(PORT);
   console.log(`\n========================================================`);
-  console.log(`  Rafi Shop POS 4.0`);
+  console.log(`  Retail POS 4.1`);
   console.log(`  Counter PC URL : http://localhost:${PORT}`);
   if (lan.length > 0) {
     console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);

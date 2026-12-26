@@ -1,5 +1,5 @@
 // ============================================================================
-// Rafi Shop POS 4.0
+// Retail POS 4.1
 // ============================================================================
 
 const State = {
@@ -19,8 +19,8 @@ const State = {
   currentAuditData: null,
   currentAuditPeriod: 'daily',
 
-  theme: localStorage.getItem('landa_theme') || 'light',
-  soundEnabled: localStorage.getItem('landa_sound') !== 'false',
+  theme: 'light',
+  soundEnabled: true,
   staffLocked: false,
 
   customCatTargetSelectId: null,
@@ -86,6 +86,48 @@ function hydrateStaticIcons() {
   });
 }
 
+function shopLabel() {
+  return State.shop?.shop_name || State.settings.shop_name || 'Your shop';
+}
+
+// A separate scope per account, including on shared checkout computers.
+function workspaceScope() {
+  return State.shop && State.user
+    ? State.shop.workspace_key+'-'+State.user.id : '';
+}
+function preferencesKey() {
+  return 'retail:preferences:' + workspaceScope();
+}
+function savePreferences() {
+  if (!State.authenticated || !State.user) return;
+  try {
+    localStorage.setItem(preferencesKey(), JSON.stringify({theme:State.theme, sound:State.soundEnabled}));
+  } catch {}
+}
+function publishAccountChange() {
+  try { localStorage.setItem('retail:active', workspaceScope() || 'signed-out'); } catch {}
+}
+function leaveWorkspace() {
+  if (!State.authenticated) return;
+  State.authenticated=false;
+  State.sseSource?.close();
+  endRetailSession();
+  $('app-shell').style.display='none';
+  document.querySelectorAll('.modal-backdrop.open').forEach(m=>m.classList.remove('open'));
+  $('thermal-print-mount').replaceChildren();
+  $('toast-container').replaceChildren();
+  document.title='Retail POS • Shop access';
+  // Recreate the document to discard all prior customer records and forms.
+  try { sessionStorage.setItem('retail:show-login','1'); } catch {}
+  location.reload();
+}
+window.addEventListener('storage',event=>{
+  if(event.key==='retail:active' && State.authenticated && event.newValue!==workspaceScope()) leaveWorkspace();
+});
+window.addEventListener('pageshow',event=>{
+  if(event.persisted && State.authenticated) location.reload();
+});
+
 function curSym() {
   return State.settings.currency || State.shop?.currency || 'Rs.';
 }
@@ -143,13 +185,18 @@ function openModal(id) {
 }
 
 async function api(url, method = 'GET', body = null) {
-  const opts = { method, headers: {} };
+  const scope=workspaceScope();
+  const opts = { method, headers: scope ? {'X-POS-Workspace':scope} : {}, cache:'no-store' };
   if (body !== null) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(url, opts);
   const data = await res.json();
+  if (data.code==='ACCOUNT_CHANGED' || (scope && scope!==workspaceScope())) {
+    leaveWorkspace();
+    throw new Error('Shop changed. Sign in again.');
+  }
   if (res.ok && method!=='GET' && !url.startsWith('/api/auth/')) copySoon();
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
     showAuthPortal('login', true);
@@ -179,7 +226,7 @@ function switchAuthTab(mode) {
   const sh = document.getElementById('auth-subheading');
   if (mode === 'register') {
     h.textContent = 'Set up your shop';
-    sh.textContent = 'Your shop name appears on every receipt.';
+    sh.textContent = 'Your business name will appear in your workspace and on receipts.';
     setTimeout(() => document.getElementById('reg-shop-name')?.focus(), 50);
   } else if (mode === 'recover') {
     h.textContent = 'Reset Forgotten Password';
@@ -193,12 +240,10 @@ function switchAuthTab(mode) {
 }
 
 function showAuthPortal(defaultMode = 'login', hasShops = true) {
-  if (State.authenticated) {
-    endRetailSession();
-    State.cart=[]; State.heldCarts=[]; State.snapQueue=[]; State.selectedTagIds.clear();
-    document.querySelectorAll('.modal-backdrop.open').forEach(m=>m.classList.remove('open'));
-    switchTab('pos');
-  }
+  if (State.authenticated) return leaveWorkspace();
+  State.shop=null;
+  State.user=null;
+  State.settings={};
   State.authenticated = false;
   closeMobileCartSheet();
   syncMobileCartFab();
@@ -208,15 +253,21 @@ function showAuthPortal(defaultMode = 'login', hasShops = true) {
   }
   document.getElementById('app-shell').style.display = 'none';
   document.getElementById('auth-portal').style.display = 'flex';
-  document.title = 'Rafi Shop POS • Sign In & Register';
+  document.title = 'Retail POS • Shop access';
   switchAuthTab(hasShops ? defaultMode : 'register');
 }
 
-function enterAuthenticatedApp() {
+function enterAuthenticatedApp(notify=false) {
+  if(notify) publishAccountChange();
+  try {
+    const preferences=JSON.parse(localStorage.getItem(preferencesKey())||'{}');
+    State.theme=preferences.theme==='dark'?'dark':'light';
+    State.soundEnabled=preferences.sound!==false;
+  } catch {}
   State.authenticated = true;
   State.freshEntry = true;
   document.getElementById('auth-portal').style.display = 'none';
-  document.getElementById('app-shell').style.display = 'block';
+  $('top-shop-name').textContent=shopLabel();
   syncMobileCartFab();
 }
 
@@ -243,7 +294,7 @@ function bindAuthPortalControls() {
   });
 
   const updateLiveAuthSlipPreview = () => {
-    const sName = document.getElementById('reg-shop-name').value.trim() || 'RAFI SHOP';
+    const sName = document.getElementById('reg-shop-name').value.trim() || 'Your shop';
     const sAddr = document.getElementById('reg-shop-address').value.trim();
     const sPhone = document.getElementById('reg-shop-phone').value.trim();
     const sCur = document.getElementById('reg-currency').value || 'Rs.';
@@ -296,7 +347,7 @@ function bindAuthPortalControls() {
       State.shop = res.shop;
       e.target.reset();
       updateLiveAuthSlipPreview();
-      enterAuthenticatedApp();
+      enterAuthenticatedApp(true);
       await loadBootstrap();
       connectLiveEvents();
       window.PosAudio.play('sale', State.soundEnabled);
@@ -318,7 +369,7 @@ function bindAuthPortalControls() {
       State.user = res.user;
       State.shop = res.shop;
       State.staffLocked = false;
-      enterAuthenticatedApp();
+      enterAuthenticatedApp(true);
       await loadBootstrap();
       connectLiveEvents();
       window.PosAudio.play('scan', State.soundEnabled);
@@ -350,11 +401,10 @@ function bindAuthPortalControls() {
     if((State.heldCarts.length || State.cart.length) && !confirm('Signing out clears all held and unfinished sales in this tab. Continue?'))return;
     try { await api('/api/auth/logout', 'POST'); }
     catch { showToast('Sign-out failed. Connect and try again.','#ca4036'); return; }
-    State.cart = [];
     State.user = null;
     State.shop = null;
-    showAuthPortal('login', true);
-    showToast('Signed out securely');
+    publishAccountChange();
+    leaveWorkspace();
   });
 }
 
@@ -363,7 +413,7 @@ function bindAuthPortalControls() {
 // ============================================================================
 function applyThemeAndHeaderIcons() {
   document.documentElement.setAttribute('data-theme', State.theme);
-  localStorage.setItem('landa_theme', State.theme);
+  savePreferences();
 
   document.getElementById('btn-toggle-theme').innerHTML = State.theme === 'dark' ? icon('sun', 17) : icon('moon', 17);
   document.getElementById('btn-toggle-sound').innerHTML = State.soundEnabled ? icon('volume', 17) : icon('volumeOff', 17);
@@ -401,7 +451,6 @@ function bindTopUtilityControls() {
 
   document.getElementById('btn-toggle-sound').addEventListener('click', () => {
     State.soundEnabled = !State.soundEnabled;
-    localStorage.setItem('landa_sound', String(State.soundEnabled));
     applyThemeAndHeaderIcons();
     if (State.soundEnabled) window.PosAudio.play('scan', true);
     showToast(State.soundEnabled ? 'POS Audio Enabled' : 'POS Audio Muted');
@@ -479,7 +528,7 @@ function populateAllCategoryDropdowns(newlyCreatedCategoryName = null) {
   document.querySelectorAll('.category-select-dropdown').forEach((sel) => {
     const current = newlyCreatedCategoryName && (sel.id === State.customCatTargetSelectId || !sel.value)
       ? newlyCreatedCategoryName
-      : (sel.value && sel.value !== '__ADD_CUSTOM__' ? sel.value : (State.categories[0]?.name || 'Double Mink & Korean Blankets'));
+      : (sel.value && sel.value !== '__ADD_CUSTOM__' ? sel.value : (State.categories[0]?.name || 'General'));
     sel.innerHTML = buildGroupedCategoryOptionsHtml(current);
     sel.value = current;
   });
@@ -554,7 +603,7 @@ function bindCustomCategoryControls() {
   document.querySelectorAll('.category-select-dropdown').forEach((sel) => {
     sel.addEventListener('change', () => {
       if (sel.value === '__ADD_CUSTOM__') {
-        sel.value = State.categories[0]?.name || 'Double Mink & Korean Blankets';
+        sel.value = State.categories[0]?.name || 'General';
         openCustomCategoryStudio(sel.id);
       }
     });
@@ -675,14 +724,14 @@ async function loadBootstrap() {
   State.temporaryStorage=data.temporaryStorage;
   State.closedToday=data.closedToday;
   State.week=data.week||[];
-  if (!first && (State.shop?.id!==data.shop.id || State.user?.id!==data.user.id)) {
+  if (State.shop?.workspace_key!==data.shop.workspace_key || State.user?.id!==data.user.id) {
     showAuthPortal('login',true);
     showToast('The active shop changed in another tab. Please sign in again.','#bf493b');
     return;
   }
   State.user = data.user;
   State.shop = data.shop || State.shop;
-  State.settings = data.settings || {};
+  State.settings = { ...data.settings, shop_name:State.shop.shop_name };
   State.categories = data.categories || [];
   State.staff = data.staff || [];
   State.lanUrls = data.lanUrls || [];
@@ -702,7 +751,7 @@ async function loadBootstrap() {
   if (!first) for (const [el,v] of selected) {
     if (el && Array.from(el.options).some(opt=>opt.value===v)) el.value=v;
   }
-  if (first) startRetailSession();
+  if (first) { startRetailSession(); $('app-shell').style.display='block'; }
   renderPosFilters();
   renderPosGrid();
   renderCart();
@@ -740,13 +789,21 @@ function connectLiveEvents() {
 }
 
 function renderHeader() {
-  const activeShopName = State.settings.shop_name || State.shop?.shop_name || 'RAFI SHOP';
-  document.getElementById('top-shop-name').textContent = activeShopName;
+  const activeShopName = shopLabel();
+  for(const id of ['top-shop-name','nav-shop-name']) {
+    $(id).textContent=activeShopName;
+    $(id).title=activeShopName;
+  }
+  $('shop-brand').title=activeShopName;
+  const words=activeShopName.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[];
+  $('shop-initials').textContent=words.length ? words.slice(0,2).map(w=>Array.from(w)[0]).join('').toUpperCase() : '•';
+  $('main-nav').setAttribute('aria-label',activeShopName);
+  if ($('modal-slip').classList.contains('open')) refreshSlipModalPreview();
   document.getElementById('pos-counter-shop-heading').textContent = 'Products';
-  document.title = `${activeShopName} • Rafi POS`;
+  document.title = `${activeShopName} • Point of sale`;
 
   if (State.user) {
-    const initials = State.user.full_name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'RS';
+    const initials = State.user.full_name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || '•';
     document.getElementById('hdr-user-avatar').textContent = initials;
     document.getElementById('hdr-user-name').textContent = State.user.full_name;
     document.getElementById('hdr-user-role').textContent = State.user.role;
@@ -759,11 +816,11 @@ function renderHeader() {
 
   if (State.todayAudit) {
     const rev = Number(State.todayAudit.pnl.net_sales_revenue || 0);
-    const target = Math.max(1, Number(State.settings.daily_sales_target || 18000));
-    const goalPct = Math.min(999, Math.round((rev / target) * 100));
+    const target = Number(State.settings.daily_sales_target || 0);
+    const goalPct = target>0 ? Math.min(999, Math.round((rev / target) * 100)) : null;
     document.getElementById('hdr-today-sales').textContent = money(rev);
     document.getElementById('hdr-today-profit').textContent = money(State.todayAudit.pnl.pure_net_profit);
-    document.getElementById('hdr-goal-pct').textContent = `${goalPct}%`;
+    document.getElementById('hdr-goal-pct').textContent = goalPct===null ? '—' : `${goalPct}%`;
     document.getElementById('hdr-live-stock').textContent = `${State.todayAudit.live_inventory_audit.available_units} pcs`;
   }
 }
@@ -1421,7 +1478,6 @@ function openSaleSlipModal(sale) {
   document.getElementById('btn-whatsapp-slip').style.display = 'inline-flex';
   document.getElementById('btn-raw-escpos-now').style.display = 'inline-flex';
   document.getElementById('btn-download-slip-png').style.display = 'inline-flex';
-  document.getElementById('btn-whatsapp-slip').href = window.ThermalEngine.buildWhatsAppReceiptUrl(sale, State.settings);
   refreshSlipModalPreview();
   openModal('modal-slip');
 }
@@ -1455,11 +1511,12 @@ function refreshSlipModalPreview() {
   const container = document.getElementById('slip-preview-container');
   const effectiveSettings = {
     ...State.settings,
-    shop_name: State.settings.shop_name || State.shop?.shop_name || 'RAFI SHOP'
+    shop_name: shopLabel()
   };
   let html = '';
   if (State.activeSlipMode === 'sale' && State.activeSlipSale) {
     html = window.ThermalEngine.buildSaleSlipHtml(State.activeSlipSale, effectiveSettings, State.activeSlipWidth);
+    $('btn-whatsapp-slip').href=window.ThermalEngine.buildWhatsAppReceiptUrl(State.activeSlipSale,effectiveSettings);
   } else if (State.activeSlipMode === 'tag' && State.activeSlipItems) {
     html = window.ThermalEngine.buildItemTagSlipHtml(State.activeSlipItems, effectiveSettings);
   } else if (State.activeSlipMode === 'zreport' && State.activeSlipReport) {
@@ -1490,7 +1547,7 @@ function bindSlipModalControls() {
   document.getElementById('btn-download-slip-png').addEventListener('click', () => {
     if (State.activeSlipSale) {
       window.ThermalEngine.downloadSaleSlipPng(State.activeSlipSale, State.settings);
-      showToast(`Downloaded ${State.activeSlipSale.receipt_no}_slip.png!`);
+      showToast(`Saved receipt ${State.activeSlipSale.receipt_no} for ${shopLabel()}.`);
     }
   });
 
@@ -1515,7 +1572,7 @@ function bindSlipModalControls() {
 // ============================================================================
 async function enqueueImageFiles(fileList) {
   const defaultLotId = document.getElementById('snap-default-lot').value;
-  const defaultCat = document.getElementById('snap-default-cat').value || (State.categories[0]?.name || 'Double Mink & Korean Blankets');
+  const defaultCat = document.getElementById('snap-default-cat').value || (State.categories[0]?.name || 'General');
   const defaultGrade = document.getElementById('snap-default-grade').value;
   const defaultRack = document.getElementById('snap-default-rack').value.trim();
 
@@ -2139,7 +2196,7 @@ function bindAuditControls() {
     const r = State.currentAuditData.report;
     const p = r.pnl;
     const d = r.payments_and_drawer;
-    const sName = State.settings.shop_name || State.shop?.shop_name || 'Rafi Shop';
+    const sName = shopLabel();
     const rows = [
       [sName + ' — Automated Audit Report', `${r.period.start_date} to ${r.period.end_date}`],
       ['Metric', 'Value'],
@@ -2161,11 +2218,11 @@ function bindAuditControls() {
       ['Customer Udhaar Receivable', d.total_udhaar_receivable_all_time],
       ['Supplier Bale Payable', d.total_supplier_payable_all_time || 0]
     ];
-    const csv = rows.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const csv = rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob(['\uFEFF',csv], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `audit_${r.period.start_date}_${r.period.end_date}.csv`;
+    a.download = `${shopFileName(sName)}_audit_${r.period.start_date}_${r.period.end_date}.csv`;
     a.click();
   });
 }
@@ -2577,7 +2634,7 @@ function renderOperationsTab() {
     </tbody>
   `;
 
-  const shopName = State.settings.shop_name || State.shop?.shop_name || 'Rafi Shop';
+  const shopName = shopLabel();
   const custTbl = document.getElementById('customers-khata-table');
   custTbl.innerHTML = `
     <thead><tr><th>Customer</th><th>Phone / WhatsApp</th><th>Visits</th><th>Total Spent</th><th>Udhaar Due</th><th>Actions</th></tr></thead>
@@ -2798,8 +2855,8 @@ function populateSettingsForm() {
   document.getElementById('set-shop-address').value = s.shop_address || '';
   document.getElementById('set-shop-phone').value = s.shop_phone || '';
   document.getElementById('set-currency').value = s.currency || 'Rs.';
-  document.getElementById('set-opening-float').value = s.opening_cash_float || '5000';
-  document.getElementById('set-daily-target').value = s.daily_sales_target || '18000';
+  document.getElementById('set-opening-float').value = s.opening_cash_float || '0';
+  document.getElementById('set-daily-target').value = s.daily_sales_target || '0';
   document.getElementById('set-cost-ratio').value = s.default_cost_ratio || '0.42';
   $('set-low').value=s.low_stock_threshold || 2;
   $('set-tax').value=s.tax_rate_pct||0;
@@ -2811,9 +2868,17 @@ function populateSettingsForm() {
   document.getElementById('set-footer-note').value = s.receipt_footer_note || '';
 
   const lanBox = document.getElementById('lan-urls-box');
-  const displayUrls = [window.location.origin, ...State.lanUrls.filter((u) => u !== window.location.origin)];
-  lanBox.innerHTML = displayUrls
-    .map((u) => `<div style="display:flex;align-items:center;gap:8px;">${icon('phone', 15)} <span>${esc(u)}</span></div>`).join('');
+  lanBox.innerHTML=`<div class="business-link"><strong dir="auto">${esc(shopLabel())}</strong>
+    <button type="button" id="copy-pos-link" class="btn btn-ghost">Copy sign-in link</button></div>`+
+    State.lanUrls.filter(u=>u!==location.origin).map(u=>`<p class="fine">${esc(u)}</p>`).join('');
+  $('copy-pos-link').onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(location.origin+'/');
+      showToast('Sign-in link copied');
+    } catch {
+      window.prompt('Copy the sign-in link',location.origin+'/');
+    }
+  };
 }
 
 function bindSettingsControls() {
@@ -2911,7 +2976,7 @@ function bindSettingsControls() {
     } else {
       openSaleSlipModal({
         receipt_no: 'RCP-TEST-001',
-        created_at: '2026-12-25 12:30:00',
+        created_at: State.today+' '+$('hdr-live-clock').textContent,
         customer_name: 'Sample Customer',
         cashier_name: State.user?.full_name || 'Owner Counter',
         items_count: 2,
@@ -2927,8 +2992,8 @@ function bindSettingsControls() {
         udhaar_amount: 0,
         status: 'COMPLETED',
         items: [
-          { sku: 'LM-1001', title: '2-Ply Korean King Mink Blanket', qty: 1, asking_price: 4200, sold_price: 3950, line_total: 3950 },
-          { sku: 'LM-1003', title: 'Reversible Sherpa Fleece Throw', qty: 1, asking_price: 1800, sold_price: 1650, line_total: 1650 }
+          { sku: 'TEST-01', title: 'Sample item A', qty: 1, asking_price: 4200, sold_price: 3950, line_total: 3950 },
+          { sku: 'TEST-02', title: 'Sample item B', qty: 1, asking_price: 1800, sold_price: 1650, line_total: 1650 }
         ]
       });
     }
@@ -2954,7 +3019,7 @@ function bindSettingsControls() {
       try {
         const text = await f.text();
         const parsed = JSON.parse(text);
-        if (!confirm('Replace shop records with '+ (parsed.settings?.shop_name || 'this backup') +' from '+parsed.exported_at+'? This replaces inventory, sales and balances. Save a separate copy first.'))return;
+        if (!confirm('Restore records for '+shopLabel()+' from '+parsed.exported_at+'? This replaces inventory, sales and balances. The current business profile will stay unchanged. Save a separate copy first.'))return;
         const res = await api('/api/restore', 'POST', parsed);
         State.heldCarts=[]; restoreDraft();
         await loadBootstrap();
@@ -2990,7 +3055,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const status = await api('/api/auth/status');
     $('start-warning').hidden=!status.temporaryStorage;
-    if (status.authenticated && status.user) {
+    let requireLogin=false;
+    try {
+      requireLogin=!!sessionStorage.getItem('retail:show-login');
+      sessionStorage.removeItem('retail:show-login');
+    } catch {}
+    if (!requireLogin && status.authenticated && status.user) {
       State.user = status.user;
       State.shop = status.shop;
       enterAuthenticatedApp();

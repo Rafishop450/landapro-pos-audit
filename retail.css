@@ -236,3 +236,25 @@ button:disabled{opacity:.52;cursor:not-allowed;transform:none}
  .cart-panel .panel-header{gap:6px}
  #pos-cart-panel .cart-bargain-row{gap:4px}
 }
+
+
+/* Business identity on shared workstations and printed documents. */
+#shop-brand {align-items:center; min-width:0; flex-shrink:0; color:#fff}
+#shop-initials {flex:0 0 36px; font-size:16px; font-weight:850; letter-spacing:-.6px}
+#nav-shop-name {min-width:0;color:#fff;display:block;overflow-wrap:anywhere;font-size:16px;font-weight:750;line-height:1.2;letter-spacing:-.25px}
+.brand-wrap > div:last-child {min-width:0}
+#top-shop-name {text-transform:none;white-space:normal;overflow-wrap:anywhere;line-height:1.22}
+#preview-slip-shopname {font-size:14px;line-height:1.25}
+.thermal-paper .t-center,.thermal-paper .t-shop-title {overflow-wrap:anywhere;text-transform:none}
+@media screen and (max-width:1280px){ #nav-shop-name {display:none} }
+@media screen and (max-width:860px){
+  #top-shop-name{font-size:15px;max-width:46vw}
+  .brand-sub{flex-wrap:wrap}
+}
+@media screen and (max-width:420px){
+  .brand-sub>span:nth-child(2),#serial-status-pill{display:none}
+}
+
+.business-link {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:14px}
+.business-link strong {font-size:14px;overflow-wrap:anywhere}
+@media screen and (min-width:1281px){#nav-shop-name{font-size:15px;text-wrap:balance}}

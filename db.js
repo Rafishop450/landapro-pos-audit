@@ -106,6 +106,11 @@ function initSchema() {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS shop_identity (
+      shop_id INTEGER PRIMARY KEY REFERENCES shops(id) ON DELETE CASCADE,
+      workspace_key TEXT UNIQUE NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
@@ -348,10 +353,10 @@ function hasAnyRegisteredUsers() {
   return Number(row?.cnt || 0) > 0;
 }
 
-function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = '58mm') {
+function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = '58mm', demo=false) {
   const defaults = {
     shop_name: shopInfo.shop_name,
-    shop_tagline: shopInfo.shop_tagline || 'Premium Imported Blankets, Outerwear & Container Surplus',
+    shop_tagline: shopInfo.shop_tagline || '',
     shop_address: shopInfo.shop_address || '',
     shop_phone: shopInfo.shop_phone || '',
     currency: shopInfo.currency || 'Rs.',
@@ -359,15 +364,15 @@ function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = 
     auto_print_on_sale: 'false',
     show_savings_on_slip: 'true',
     show_barcode_on_slip: 'true',
-    receipt_header_note: 'Verified Imported Stock • Quality Checked',
-    receipt_footer_note: 'Maal counter par tasalli se check kar lein. Exchange within 2 days with original slip. Shukriya!',
+    receipt_header_note: '',
+    receipt_footer_note: 'Thank you for shopping with us!',
     default_cost_ratio: '0.42',
     max_discount_warn_pct: '20',
-    opening_cash_float: '5000',
-    daily_sales_target: '18000',
+    opening_cash_float: demo ? '5000' : '0',
+    daily_sales_target: demo ? '18000' : '0',
     owner_pin: '',
     pos_sound_fx: 'true',
-    ui_theme: 'dark',
+    ui_theme: 'light',
     cashier_name: ownerName || 'Owner Counter',
     tax_rate_pct: '0'
   };
@@ -382,6 +387,7 @@ function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = 
     VALUES (?, ?, ?, ?, ?, 0, ?, ?)
   `);
   const nowTs = formatLocalDateTime();
+  if(!demo) insCat.run(shopId,'General','General','tag','#126650',0,nowTs);
   DEFAULT_CATEGORIES.forEach((c, idx) => {
     insCat.run(shopId, c.name, c.group, c.icon, c.color, idx + 1, nowTs);
   });
@@ -432,7 +438,7 @@ function seedStarterSampleStockForShop(shopId, ownerName = 'Owner') {
     ins.run(shopId, `LM-${seq++}`, s.title, s.cat, s.grade, s.size, s.hex, s.cname, url, s.ask, s.ask, s.cost, s.lot, s.qty, s.qty, s.rack, s.created);
   }
 
-  logAudit(shopId, 'STARTER_SEED', 'INFO', ownerName, 'CATALOG', 'Loaded starter sample Landa Maal items & bales for testing', { count: sampleItems.length });
+  logAudit(shopId, 'STARTER_SEED', 'INFO', ownerName, 'CATALOG', 'Loaded example products and stock lots', { count: sampleItems.length });
 }
 
 function registerShopAndOwner({
@@ -476,7 +482,7 @@ function registerShopAndOwner({
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(
       cleanShopName,
-      String(shop_tagline || 'Premium Imported Blankets, Outerwear & Container Surplus').trim(),
+      String(shop_tagline || '').trim(),
       String(shop_address || '').trim(),
       String(shop_phone || '').trim(),
       String(currency || 'Rs.').trim() || 'Rs.',
@@ -507,11 +513,11 @@ function registerShopAndOwner({
       shop_address,
       shop_phone,
       currency: currency || 'Rs.'
-    }, cleanOwnerName, printer_width || '58mm');
+    }, cleanOwnerName, printer_width || '58mm', load_sample_data===true);
 
     logAudit(shopId, 'SHOP_REGISTER', 'INFO', cleanOwnerName, cleanShopName, `Registered shop "${cleanShopName}" & Owner account (${cleanLogin})`, { shopId, login: cleanLogin });
 
-    if (load_sample_data) {
+    if (load_sample_data===true) {
       seedStarterSampleStockForShop(shopId, cleanOwnerName);
     }
 
@@ -600,7 +606,12 @@ function getPublicUser(userId) {
 }
 
 function getShop(shopId) {
-  return plain(db.prepare('SELECT * FROM shops WHERE id = ?').get(Number(shopId)));
+  const shop=plain(db.prepare('SELECT s.*,i.workspace_key FROM shops s LEFT JOIN shop_identity i ON i.shop_id=s.id WHERE s.id=?').get(Number(shopId)));
+  if(shop && !shop.workspace_key) {
+    shop.workspace_key=crypto.randomUUID();
+    db.prepare('INSERT INTO shop_identity(shop_id,workspace_key) VALUES(?,?)').run(shop.id,shop.workspace_key);
+  }
+  return shop;
 }
 
 function listShopStaff(shopId) {
@@ -660,6 +671,9 @@ function getSettings(shopId) {
   const rows = plainAll(db.prepare('SELECT key, value FROM shop_settings WHERE shop_id = ?').all(Number(shopId)));
   const out = {};
   for (const r of rows) out[r.key] = r.value;
+  // The registration record is the source of truth even for older imports.
+  const shop=getShop(shopId);
+  if(shop) for(const k of ['shop_name','shop_tagline','shop_address','shop_phone','currency']) out[k]=shop[k];
   return out;
 }
 
@@ -675,7 +689,7 @@ function updateSettings(shopId, updates, actor = 'Owner') {
         stmt.run(shopId, k, String(v));
       }
     }
-    if (updates.shop_name || updates.shop_tagline || updates.shop_address || updates.shop_phone || updates.currency) {
+    if (['shop_name','shop_tagline','shop_address','shop_phone','currency'].some(k=>updates[k]!=null)) {
       const currShop = getShop(shopId);
       if (currShop) {
         db.prepare(`

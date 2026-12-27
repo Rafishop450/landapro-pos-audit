@@ -43,6 +43,7 @@ const {
   computeAuditReport
 } = require('./db');
 
+const archive = require('./archive');
 const temporaryStorage = Boolean(process.env.RENDER) && !db.postgres;
 const storage = db.postgres ? 'postgresql' : 'sqlite';
 const PORT = Number(process.env.PORT || 4550);
@@ -57,7 +58,11 @@ function broadcastEvent(shopId, eventName, payload = {}) {
 }
 
 function publishEvent(shopId, eventName, payload) {
-  if (!db.postgres || !['restore', 'reset'].includes(payload.action)) scheduleBackup(shopId, eventName === 'day_closed');
+  if (payload.action==='reset') {
+    clearTimeout(backupTimers.get(shopId)?.timer);
+    backupTimers.delete(shopId);
+  } else scheduleBackup(shopId, eventName === 'day_closed'||payload.action==='restore'||payload.action==='cleanup');
+  if(['reset','restore'].includes(payload.action))notifyShop(shopId,'period_changed');
   notifyShop(shopId, eventName);
 }
 
@@ -271,11 +276,11 @@ async function buildShopBackupObject(shopId) {
 
   return {
     exported_at: formatLocalDateTime(),
-    app: 'Retail POS 4.2',
+    app: 'Retail POS 4.3',
     workspace_key: (await getShop(sid)).workspace_key,
     format_version: 4,
     shop_id: sid,
-    settings: { ...await getSettings(sid), owner_pin: undefined },
+    settings: { ...await getSettings(sid), owner_pin: undefined, archive_verified_at: undefined, receipt_floor: undefined },
     categories: await getCategories(sid),
     lots: plainAll(await db.prepare('SELECT * FROM lots WHERE shop_id = ? ORDER BY id ASC').all(sid)),
     items: plainAll(await db.prepare('SELECT * FROM items WHERE shop_id = ? ORDER BY id ASC').all(sid)),
@@ -297,10 +302,10 @@ function scheduleBackup(shopId, closing) {
   if (pending) { pending.closing ||= closing; return; }
   const entry = { closing };
   backupTimers.set(shopId, entry);
-  setTimeout(() => {
+  entry.timer=setTimeout(() => {
     backupTimers.delete(shopId);
-    db.transaction(() => performAutoDailyBackup(shopId, entry.closing), {write: db.postgres, snapshot:true})
-      .then(savedAt => { if (savedAt) notifyShop(shopId, 'snapshot', {savedAt}); })
+    db.transaction(() => performAutoDailyBackup(shopId, entry.closing), {write: db.postgres, snapshot:true, snapshotShop:shopId})
+      .then(savedAt => { if (savedAt===false) notifyShop(shopId,'snapshot',{limited:true}); else if (savedAt) notifyShop(shopId, 'snapshot', {savedAt}); })
       .catch(() => {
         console.error('Could not save the automatic shop snapshot.');
         notifyShop(shopId, 'snapshot', {failed:true});
@@ -314,10 +319,10 @@ async function performAutoDailyBackup(shopId, closing) {
       const previous = await db.prepare('SELECT saved_at FROM shop_snapshots WHERE shop_id=?').get(shopId);
       if (!closing && previous?.saved_at.startsWith(today)) return;
       const size = await db.prepare('SELECT SUM(length(data_b64)) AS bytes FROM media_files WHERE shop_id=?').get(shopId);
-      if (size.bytes > 55 * 1024 * 1024) throw new Error('Snapshot exceeds restore limit');
+      if (size.bytes > 55 * 1024 * 1024 || await archive.nearLimit()) return false;
       const snapshot = await buildShopBackupObject(shopId);
       const json = JSON.stringify(snapshot);
-      if (Buffer.byteLength(json) > 60 * 1024 * 1024) throw new Error('Snapshot exceeds restore limit');
+      if (Buffer.byteLength(json) > 60 * 1024 * 1024) return false;
       const payload = await promisify(gzip)(json);
       await db.prepare(`INSERT INTO shop_snapshots (shop_id,saved_at,payload) VALUES(?,?,?)
         ON CONFLICT(shop_id) DO UPDATE SET saved_at=excluded.saved_at,payload=excluded.payload`)
@@ -372,7 +377,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'Retail POS 4.2',
+        app: 'Retail POS 4.3',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
         temporaryStorage, storage
@@ -380,7 +385,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Serve Public Frontend Shell Assets (supports both ./public/ and root flat layout safely)
-    const ALLOWED_FRONTEND_ASSETS = new Set(['index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js', 'favicon.ico', 'counter.webp', 'retail.css', 'retail.js']);
+    const ALLOWED_FRONTEND_ASSETS = new Set(['index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js', 'favicon.ico', 'counter.webp', 'retail.css', 'retail.js', 'recovery.js']);
     if (method === 'GET' && !pathname.startsWith('/api/') && !pathname.startsWith('/uploads/')) {
       const cleanRel = pathname === '/' ? 'index.html' : path.basename(pathname);
       const targetAsset = ALLOWED_FRONTEND_ASSETS.has(cleanRel) ? cleanRel : 'index.html';
@@ -397,7 +402,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (['POST','PUT','PATCH'].includes(method)) {
+    if (pathname==='/api/archive/part' && method==='POST') {
+      try { req.part=await archive.readPart(req); }
+      catch { return sendJson(res,400,{ok:false,error:'Upload interrupted. Select the backup again.'}); }
+    } else if (['POST','PUT','PATCH'].includes(method)) {
       try { req.json = await readJsonBody(req, pathname === '/api/restore' ? 60*1024*1024 : undefined); }
       catch { return sendJson(res,400,{ok:false,error:'Invalid or oversized request body.'}); }
     }
@@ -492,6 +500,8 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
     const shopId = Number(auth.shopId);
     res.cashier = auth.user.role==='CASHIER';
     const actorName = auth.user.full_name;
+
+    if (pathname.startsWith('/api/archive/')) return archive.route(req,res,parsedUrl,auth,sendJson,broadcastEvent);
 
     // Uploaded Media (Authenticated)
     if (method === 'GET' && pathname.startsWith('/uploads/')) {
@@ -1521,6 +1531,7 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
       }
       if (body.tax_rate_pct != null && (!validMoney(body.tax_rate_pct) || Number(body.tax_rate_pct)>100)) return sendJson(res,400,{ok:false,error:'Check the tax rate.'});
       if(body.low_stock_threshold!=null && (!Number.isInteger(Number(body.low_stock_threshold))||Number(body.low_stock_threshold)<1||Number(body.low_stock_threshold)>999))return sendJson(res,400,{ok:false,error:'Choose a stock threshold from 1 to 999.'});
+      delete body.archive_verified_at; delete body.receipt_floor;
       const updated = await updateSettings(shopId, body, actorName);
       broadcastEvent(shopId, 'settings_updated', { settings: updated });
       return sendJson(res, 200, { ok: true, settings: updated });
@@ -1535,7 +1546,12 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
         const saved = await db.prepare('SELECT payload FROM shop_snapshots WHERE shop_id=?').get(shopId);
         if (!saved) return sendJson(res,404,{ok:false,error:'No daily copy available yet.'});
         backup = JSON.parse(await promisify(gunzip)(saved.payload));
-      } else backup = await buildShopBackupObject(shopId);
+      } else {
+        const size=await db.prepare('SELECT SUM(length(data_b64)) AS bytes FROM media_files WHERE shop_id=?').get(shopId);
+        if(size.bytes>60*1024*1024)return sendJson(res,413,{ok:false,error:'JSON limit reached. Ask the owner to download a full .pos backup.'});
+        backup=await buildShopBackupObject(shopId);
+        if(Buffer.byteLength(JSON.stringify(backup))>60*1024*1024)return sendJson(res,413,{ok:false,error:'JSON limit reached. Use Download full backup.'});
+      }
       const safeSlug = String(auth.shop.shop_name).replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,72).replace(/^_+|_+$/g,'').toLowerCase() || 'shop-'+shopId;
       const displaySlug = Array.from(auth.shop.shop_name.normalize('NFC').replace(/[^\p{L}\p{N}\p{M}_-]+/gu,'-').replace(/^-+|-+$/g,'')).slice(0,60).join('') || safeSlug;
       res.writeHead(200, {
@@ -1543,7 +1559,7 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
         'Cache-Control':'no-store',
         'Content-Disposition': `attachment; filename="${safeSlug}_backup_${formatLocalDate()}.json"; filename*=UTF-8''${encodeURIComponent(displaySlug)}_backup_${formatLocalDate()}.json`
       });
-      res.end(JSON.stringify(backup, null, 2));
+      res.end(JSON.stringify(backup));
       return;
     }
 
@@ -1566,6 +1582,7 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
           return sendJson(res,400,{ok:false,error:'This backup belongs to a different shop. Open the matching shop before restoring.'});
         }
       }
+      if (!await archive.empty(shopId)) return sendJson(res,409,{ok:false,error:'Restore needs an empty shop. Download and verify a full .pos backup before clearing existing records.'});
       await db.exec('BEGIN');
       try {
         const importedMedia = new Map();
@@ -1589,7 +1606,7 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
         await db.prepare('DELETE FROM day_closures WHERE shop_id = ?').run(shopId);
 
         if (snap.settings && typeof snap.settings === 'object') {
-          const keep = new Set(['owner_pin','shop_name','shop_tagline','shop_address','shop_phone','cashier_name','currency','receipt_header_note','receipt_footer_note']);
+          const keep = new Set(['receipt_floor','archive_verified_at','owner_pin','shop_name','shop_tagline','shop_address','shop_phone','cashier_name','currency','receipt_header_note','receipt_footer_note']);
           const mergedSettings = Object.fromEntries(Object.entries(snap.settings).filter(([k])=>!keep.has(k)));
           const sStmt = db.prepare('INSERT INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?) ON CONFLICT(shop_id,key) DO UPDATE SET value=excluded.value');
           for (const [k, v] of Object.entries(mergedSettings)) await sStmt.run(shopId, k, String(v));
@@ -1698,29 +1715,8 @@ async function handleRequest(req, res, parsedUrl, pathname, method, token) {
       return sendJson(res, 200, { ok: true, restoredItems: (snap.items || []).length, restoredSales: (snap.sales || []).length });
     }
 
-    // 15. Clear Demo Data & Start Fresh Shop
-    if (method === 'POST' && pathname === '/api/reset-fresh') {
-      if (auth.user.role !== 'OWNER') return sendJson(res, 403, { ok: false, error: 'Only Shop Owner can reset shop data' });
-      await db.exec('BEGIN');
-      try {
-        await db.prepare('DELETE FROM checkout_requests WHERE shop_id=?').run(shopId);
-        await db.prepare('DELETE FROM sale_items WHERE sale_id IN (SELECT id FROM sales WHERE shop_id=?)').run(shopId);
-        await db.prepare('DELETE FROM khata_transactions WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM sales WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM items WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM lots WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM expenses WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM customers WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM day_closures WHERE shop_id = ?').run(shopId);
-        await db.prepare('DELETE FROM media_files WHERE shop_id=?').run(shopId);
-        await logAudit(shopId, 'FRESH_RESET', 'WARN', actorName, 'SHOP-RESET', 'Cleared records for fresh live shop operation', {});
-        await db.exec('COMMIT');
-      } catch (err) {
-        await db.exec('ROLLBACK');
-        return sendJson(res, 400, { ok: false, error: err.message });
-      }
-      broadcastEvent(shopId, 'inventory_updated', { action: 'reset' });
-      return sendJson(res, 200, { ok: true });
+    if (method==='POST' && pathname==='/api/reset-fresh') {
+      return sendJson(res,409,{ok:false,error:'Download and verify your full backup in Settings before clearing.'});
     }
 
     return sendJson(res, 404, { ok: false, error: 'Endpoint not found' });
@@ -1731,7 +1727,7 @@ async function start() {
   server.listen(PORT, '0.0.0.0', () => {
   const lan = getLanUrls(PORT);
   console.log(`\n========================================================`);
-  console.log(`  Retail POS 4.2`);
+  console.log(`  Retail POS 4.3`);
   console.log(`  Counter PC URL : http://localhost:${PORT}`);
   if (lan.length > 0) {
     console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);

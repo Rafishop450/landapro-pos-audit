@@ -1,5 +1,5 @@
 // ============================================================================
-// Retail POS 4.2
+// Retail POS 4.3
 // ============================================================================
 
 const State = {
@@ -197,7 +197,7 @@ async function api(url, method = 'GET', body = null) {
     leaveWorkspace();
     throw new Error('Shop changed. Sign in again.');
   }
-  if (res.ok && method!=='GET' && !url.startsWith('/api/auth/')) copySoon();
+  if (res.ok && method!=='GET' && !url.startsWith('/api/auth/') && !url.startsWith('/api/archive/')) copySoon();
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
     showAuthPortal('login', true);
     throw new Error(data.error || 'Session expired — please sign in again');
@@ -461,6 +461,7 @@ function bindTopUtilityControls() {
     const pin = (State.settings.owner_pin || '').trim();
     if (!State.staffLocked) {
       State.staffLocked = true;
+      Recovery.reset();
       switchTab('pos');
       applyThemeAndHeaderIcons();
       renderInventoryTable();
@@ -470,6 +471,7 @@ function bindTopUtilityControls() {
         State.staffLocked = false;
         applyThemeAndHeaderIcons();
         renderInventoryTable();
+        Recovery.refresh();
         showToast('Owner View Unlocked');
         return;
       }
@@ -490,7 +492,7 @@ function bindTopUtilityControls() {
           closeModal('modal-khata');
           applyThemeAndHeaderIcons();
           renderInventoryTable();
-          showToast('Owner View Unlocked!');
+          Recovery.refresh(); showToast('Owner View Unlocked!');
         } else {
           window.PosAudio.play('warn', State.soundEnabled);
           showToast('Incorrect PIN', '#ef4444');
@@ -688,8 +690,8 @@ function processImageFileToCompressedDataUrl(fileOrBlob) {
           else { w = Math.round((w * maxDim) / h); h = maxDim; }
         }
         const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
+        canvas.width = w = Math.max(1,w);
+        canvas.height = h = Math.max(1,h);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
 
@@ -702,7 +704,15 @@ function processImageFileToCompressedDataUrl(fileOrBlob) {
           rSum += pixels[i]; gSum += pixels[i + 1]; bSum += pixels[i + 2]; count++;
         }
         const detected = detectColorName(count ? rSum / count : 71, count ? gSum / count : 85, count ? bSum / count : 105);
-        resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.84), ...detected });
+        // Keep the smaller supported encoding and preserve transparent backgrounds.
+        let photo = canvas.toDataURL('image/webp', 0.82);
+        ctx.globalCompositeOperation='destination-over';
+        ctx.fillStyle='#fff';
+        ctx.fillRect(0,0,w,h);
+        const jpeg=canvas.toDataURL('image/jpeg',0.84);
+        if(photo.length>jpeg.length || !photo.startsWith('data:image/webp')) photo=jpeg;
+        if(w===img.width && h===img.height && /^data:image\/(jpeg|png|webp);base64,/.test(reader.result) && reader.result.length<photo.length) photo=reader.result;
+        resolve({dataUrl:photo,...detected});
       };
       img.src = reader.result;
     };
@@ -762,6 +772,7 @@ async function loadBootstrap() {
   renderLotsTab();
   renderStaffAccountsTable();
   if (first || !State.settingsEdited) populateSettingsForm();
+  Recovery.onChange(first);
   renderToday();
   if (first && !isRestrictedView()) switchTab('today');
   if (isRestrictedView() && $('tab-today').classList.contains('active')) switchTab('pos');
@@ -785,13 +796,24 @@ function connectLiveEvents() {
       },280);
     };
     es.addEventListener('connected',()=>{ syncState('Live'); if(disconnected) refresh(); disconnected=false; });
+    es.addEventListener('period_changed',()=>{
+      if (!State.authenticated || es!==State.sseSource) return;
+      State.heldCarts=[]; restoreDraft(); saveDraft(); State.settingsEdited=false;
+      folder=null;clearTimeout(timer);
+      $('auto-copy').textContent='Choose backup folder';
+      $('copy-status').textContent='Previous copies kept. Choose a folder for this period.';
+      Recovery.reset(); refresh();
+    });
     es.addEventListener('snapshot',event=>{
       if (!State.authenticated || es!==State.sseSource || State.user?.role!=='OWNER') return;
       const info=JSON.parse(event.data);
-      if(info.failed) {
+      if(info.limited) {
+        $('daily-copy-status').textContent='Recovery update paused due to size. Download a full .pos backup.';
+      } else if(info.failed) {
         $('daily-copy-status').textContent='Recovery copy failed. Export a backup now.';
         showToast('Recovery copy failed. Export your backup from Settings.','#bc3d34');
       } else showDailyCopy(info.savedAt);
+      Recovery.onChange(false);
     });
     es.onerror=()=>{ disconnected=true; syncState(navigator.onLine?'Reconnecting':'Offline'); };
     ['inventory_updated','categories_updated','sale_completed','sale_refunded','expenses_updated','customers_updated','lots_updated','settings_updated','day_closed'].forEach(event=>es.addEventListener(event,refresh));
@@ -853,6 +875,7 @@ function switchTab(tabName) {
 
   if (tabName !== 'pos') closeMobileCartSheet();
   if (tabName==='today') renderToday();
+  if (tabName==='settings') Recovery.refresh();
   if (tabName!=='snap' && State.cameraStream) stopCamera();
   document.querySelectorAll('.nav-btn').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===tabName?'page':'false'));
   window.scrollTo(0,0);
@@ -3009,15 +3032,6 @@ function bindSettingsControls() {
     }
   });
 
-  document.getElementById('btn-reset-fresh').addEventListener('click', async () => {
-    if (!confirm('Reset all items and sales in your shop? (Your Shop Name, Staff Accounts & Categories will be kept.)')) return;
-    if(prompt('Type RESET to confirm clearing these shop records.')!=='RESET')return;
-    await api('/api/reset-fresh', 'POST');
-    State.heldCarts=[]; restoreDraft();
-    await loadBootstrap();
-    showToast('Shop records cleared!');
-  });
-
   const restoreBtn = document.getElementById('btn-restore-backup');
   const restoreInput = document.getElementById('restore-backup-file');
   if (restoreBtn && restoreInput) {
@@ -3029,7 +3043,7 @@ function bindSettingsControls() {
       try {
         const text = await f.text();
         const parsed = JSON.parse(text);
-        if (!confirm('Restore records for '+shopLabel()+' from '+parsed.exported_at+'? This replaces inventory, sales and balances. The current business profile will stay unchanged. Save a separate copy first.'))return;
+        if (!confirm('Restore records for '+shopLabel()+' from '+parsed.exported_at+'? The shop must be empty. The current business profile will stay unchanged.'))return;
         const res = await api('/api/restore', 'POST', parsed);
         State.heldCarts=[]; restoreDraft();
         await loadBootstrap();
@@ -3061,6 +3075,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindOperationsControls();
   bindSettingsControls();
   bindRetailControls();
+  Recovery.bind();
 
   try {
     const status = await api('/api/auth/status');

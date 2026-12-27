@@ -8,6 +8,7 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const DB_PATH = path.join(DATA_DIR, 'landa_pos_v3.db');
 
+if(!process.env.POS_DATABASE_URL?.trim() && !process.env.RENDER)fs.mkdirSync(DATA_DIR,{recursive:true});
 const db = require('./storage').open(DB_PATH);
 if (!db.postgres) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -550,6 +551,7 @@ async function authenticateUser(loginId, password) {
   }
 
   const nowTs = formatLocalDateTime();
+  if(db.postgres)await db.prepare('SELECT pg_advisory_xact_lock(452100,?)').get(user.shop_id);
   await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowTs, user.id);
   await logAudit(user.shop_id, 'USER_LOGIN', 'INFO', user.full_name, user.role, `${user.full_name} (${user.role}) signed in`, { login_id: user.login_id });
 
@@ -571,6 +573,7 @@ async function resetPasswordWithRecoveryPin(loginId, recoveryPin, newPassword) {
     throw new Error('New password must be at least 6 characters');
   }
 
+  if(db.postgres)await db.prepare('SELECT pg_advisory_xact_lock(452100,?)').get(user.shop_id);
   const { salt, hash } = hashSecret(String(newPassword));
   await db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, user.id);
   await logAudit(user.shop_id, 'PASSWORD_RESET', 'WARN', user.full_name, user.login_id, `Password reset completed via Recovery Key`, {});
@@ -808,7 +811,9 @@ async function generateNextReceiptNo(shopId, dateObj = new Date()) {
   const ymd = `${String(dateObj.getFullYear()).slice(-2)}${pad2(dateObj.getMonth() + 1)}${pad2(dateObj.getDate())}`;
   const todayStr = formatLocalDate(dateObj);
   const countRow = plain(await db.prepare(`SELECT COUNT(*) AS cnt FROM sales WHERE shop_id = ? AND substr(created_at, 1, 10) = ?`).get(Number(shopId), todayStr));
-  const seq = (countRow ? Number(countRow.cnt) : 0) + 1;
+  const marker=(await db.prepare("SELECT value FROM shop_settings WHERE shop_id=? AND key='receipt_floor'").get(shopId))?.value;
+  const offset=marker?.startsWith(todayStr+'/')?Number(marker.split('/')[1]):0;
+  const seq = (countRow ? Number(countRow.cnt) : 0) + 1 + offset;
   let candidate = `RCP-${ymd}-${String(seq).padStart(3, '0')}`;
   while (await db.prepare('SELECT 1 FROM sales WHERE shop_id = ? AND receipt_no = ?').get(Number(shopId), candidate)) {
     candidate = `RCP-${ymd}-${String(seq).padStart(3, '0')}-${Math.floor(10 + Math.random() * 89)}`;

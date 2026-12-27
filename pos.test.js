@@ -22,9 +22,13 @@ test('Retail POS workflow checks',async t=>{
   t.after(async()=>{if(proc.exitCode===null){const end=once(proc,'exit');proc.kill();await end;}fs.rmSync(dir,{recursive:true,force:true});});
   await ready();
   function client(){
-    let cookie='';
+    let cookie='',scope='';
     return async function api(url,body,method=body?'POST':'GET',expected=0){
-      const r=await fetch(base+'/api/'+url,{method,headers:{cookie,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+      const binary=Buffer.isBuffer(body?.chunk);
+      const r=await fetch(base+'/api/'+url,{method,headers:{cookie,'X-POS-Workspace':scope,
+        ...(binary?{'X-Archive-Ticket':body.ticket,'X-Archive-Offset':String(body.offset)}:{'Content-Type':'application/json'})},
+        body:binary?body.chunk:body?JSON.stringify(body):undefined});
+      if(url.startsWith('archive/download') && r.ok)return Buffer.from(await r.arrayBuffer());
       if(url.startsWith('../uploads/')) {
         assert.equal(r.status,expected||200);
         return Buffer.from(await r.arrayBuffer());
@@ -32,8 +36,26 @@ test('Retail POS workflow checks',async t=>{
       const obj=await r.json();
       if(expected)assert.equal(r.status,expected,url+' '+obj.error);else assert.ok(r.ok,url+' '+obj.error);
       if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+      if(obj.user&&obj.shop) scope=obj.shop.workspace_key+'-'+obj.user.id;
+      if(url==='auth/logout')scope='';
       return obj;
     };
+  }
+  const download=async call=>call('archive/download?account='+(await call('bootstrap')).user.id);
+  async function verify(call,file,expected=200){
+    const {ticket,part}=await call('archive/begin',{bytes:file.length});
+    const step=Math.min(part,Math.ceil(file.length/3));
+    for(let offset=0;offset<file.length;offset+=step) {
+      await call('archive/part',{ticket,offset,chunk:file.subarray(offset,offset+step)});
+    }
+    return {ticket,...await call('archive/verify',{ticket},'POST',expected)};
+  }
+  const action=(ticket,password,confirm='CLEAR')=>({ticket,password,confirm,accept:true});
+  async function clear(call,password){
+    const copy=await download(call), verified=await verify(call,copy);
+    assert.equal(verified.matches,true);
+    await call('archive/clear',action(verified.ticket,password));
+    return copy;
   }
   const api=client(), staff=client();
   const login_id='test-owner', password=randomUUID(), recovery_pin=randomUUID();
@@ -119,6 +141,7 @@ test('Retail POS workflow checks',async t=>{
   await t.test('Complete restore of supported data, totals and image references',async()=>{
     const original=await api('backup');
     await api('restore',{settings:{}},'POST',400);
+    await api('restore',original,'POST',409);await clear(api,password);
     await api('restore',original);const restored=await api('backup');
     for(const k of ['items','lots','sales','sale_items','sale_returns','media_files','customers','expenses','khata_transactions','day_closures'])assert.equal(restored[k].length,original[k].length,k);
     assert.equal(restored.media_files.length,10);
@@ -157,7 +180,7 @@ test('Retail POS workflow checks',async t=>{
     assert.equal((await get()).todayAudit.pnl.net_sales_revenue,original.todayAudit.pnl.net_sales_revenue);
     const snapshot=await second('backup');
     await second('settings',{shop_name:'Tea Shop',shop_address:'',shop_phone:''},'PUT');
-    await second('restore',snapshot);
+    await clear(second,login.password);await second('restore',snapshot);
     await second('auth/logout',{});
     await second('auth/login',login);
     const active=await second('bootstrap');
@@ -174,7 +197,7 @@ test('Retail POS workflow checks',async t=>{
     const snap=await api('backup');
     delete snap.workspace_key;
     snap.app='Shop POS 4';
-    await api('restore',snap);
+    await clear(api,password);await api('restore',snap);
     assert.equal((await get()).settings.shop_name,snap.settings.shop_name);
   });
   await t.test('Two counters sell the last unit concurrently and retry a receipt',async()=>{
@@ -204,6 +227,7 @@ test('Retail POS workflow checks',async t=>{
     const otherLogin={login_id:'other-test',password:randomUUID()};
     await different('auth/register',{shop_name:'Separate shop',full_name:'Other owner',...otherLogin});
     const before=await api('backup');
+    if(pg)await delay(2900);
     const daily=pg ? await api('backup?copy=daily') : null;
     const end=once(proc,'exit');
     proc.kill('SIGKILL');await end;
@@ -232,11 +256,79 @@ test('Retail POS workflow checks',async t=>{
     await api('auth/login',{login_id,password});
     assert.equal((await get()).items.find(i=>i.id===item.id).qty_available,1);
   });
+  await t.test('Owner checks, protected photos, equipment sharing and obsolete cleanup previews',async()=>{
+    const current=await get();
+    await staff('archive/storage',null,'GET',403);
+    await staff('archive/begin',{bytes:100},'POST',403);
+    const before=await api('archive/storage');
+    assert.ok(before.used>0 && before.records>0 && before.media.count>0);
+    const item=current.items.find(x=>x.title==='Test photo');
+    assert.ok(item);
+    const change=()=>api('items/'+item.id,{image_data:'data:image/png;base64,AAAA'},'PUT');
+    await change();
+    const referenced=await api('archive/storage');
+    assert.equal(referenced.media.unused,before.media.unused,'preserve the image on the receipt');
+    await change();
+    const old=await api('archive/storage');
+    assert.equal(old.media.unused,1);
+    await change();
+    await api('archive/cleanup',{preview:old.media.preview},'POST',400);
+    const later=await api('archive/storage');
+    assert.equal(later.media.unused,2);
+    assert.equal((await api('archive/cleanup',{preview:later.media.preview})).removed,2);
+    assert.equal((await api('archive/storage')).media.unused,0);
+    assert.ok((await api('..'+item.image_url)).length>10);
+  });
+  await t.test('A truncated, corrupt, foreign or outdated file cannot clear a shop',async()=>{
+    const other=client(),name=randomUUID();
+    await other('auth/register',{shop_name:'Other Shop',login_id:name,full_name:'Owner',password:randomUUID()});
+    const file=await download(api);
+    await verify(other,file,400);
+    await verify(api,file.subarray(0,file.length-2),400);
+    const bad=Buffer.from(file);bad[Math.floor(bad.length/2)]^=1;
+    await verify(api,bad,400);
+    const {ticket,matches}=await verify(api,file);
+    assert.ok(matches);
+    await api('archive/clear',action(ticket,'wrong'),'POST',400);
+    await api('archive/clear',action(ticket,password,'reset'),'POST',400);
+    await other('archive/clear',action(ticket,password),'POST',400);
+    await api('archive/restore',action(ticket,password,'RESTORE'),'POST',400);
+    await api('items',{title:'New after download',qty:1,asking_price:7});
+    await api('archive/clear',action(ticket,password),'POST',400);
+    assert.equal((await verify(api,file)).matches,false);
+    assert.ok((await get()).items.some(i=>i.title==='New after download'));
+    assert.equal((await other('bootstrap')).items.length,0);
+  });
+  await t.test('Full file round trip, link mapping, balances, photo bytes, reuse and owner retention',async()=>{
+    const current=await get(),original=await api('backup');
+    const file=await clear(api,password);
+    const clean=await get();
+    assert.equal(clean.items.length,0);assert.equal(clean.customers.length,0);
+    assert.equal(clean.shop.workspace_key,current.shop.workspace_key);
+    assert.equal(clean.staff.length,current.staff.length);
+    assert.equal((await api('backup')).media_files.length,0);
+    if(pg) await api('backup?copy=daily',null,'GET',404);
+    const {ticket,canRestore}=await verify(api,file);assert.equal(canRestore,true);
+    const restore=action(ticket,password,'RESTORE');
+    await api('archive/restore',restore);
+    await api('archive/restore',restore,'POST',400);
+    const restored=await api('backup');
+    for(const k of ['categories','items','lots','sales','sale_items','sale_returns','media_files','customers','expenses','khata_transactions','day_closures']){
+      const normalize=rows=>rows.map(({id,lot_id,customer_id,item_id,sale_id,...r})=>JSON.stringify(r)).sort();
+      assert.deepEqual(normalize(restored[k]),normalize(original[k]),k);
+    }
+    for(const line of restored.sale_items){
+      assert.ok(restored.sales.some(s=>s.id===line.sale_id));
+      if(line.item_id)assert.ok(restored.items.some(i=>i.id===line.item_id && i.sku===line.sku));
+    }
+    assert.deepEqual((await get()).todayAudit.pnl,current.todayAudit.pnl);
+    assert.ok((await api('archive/storage')).last);
+  });
   await t.test('Recovery and fresh start on isolated test records',async()=>{
     const new_password=randomUUID();await api('auth/logout',{});
     await api('auth/recover',{login_id,recovery_pin,new_password});
     await api('auth/login',{login_id,password:new_password});
-    await api('reset-fresh',{});assert.equal((await get()).items.length,0);
+    await api('reset-fresh',{},'POST',409);await clear(api,new_password);assert.equal((await get()).items.length,0);
   });
 });
 
@@ -248,4 +340,9 @@ test('Render refuses to start without a configured database',async()=>{
     assert.equal(code,1);
     assert.deepEqual(fs.readdirSync(dir),[]);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('Capacity alerts begin at each threshold',()=>{
+  const {warning}=require('./storage');
+  assert.deepEqual([69,70,84,85,94,95,101].map(x=>warning(x,100)),[0,70,70,85,85,95,95]);
 });

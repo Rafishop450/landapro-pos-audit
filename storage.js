@@ -84,7 +84,7 @@ function open(filename) {
 
   // Every request owns a connection and a consistent snapshot. Never keep a
   // connection while waiting for an HTTP upload or a server-sent event stream.
-  async function transaction(fn, { token, write = false, initialize = false, snapshot = false } = {}) {
+  async function transaction(fn, { token, write = false, initialize = false, snapshot = false, snapshotShop } = {}) {
     let release, client, broken = false, started = false;
     if (pool) client = await pool.connect();
     else {
@@ -95,7 +95,7 @@ function open(filename) {
     const tx = { client, active: true, effects: [] };
     const execute = sql => client ? client.query(sql) : local.exec(sql);
     try {
-      const begin = !pool ? 'BEGIN' : snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ'
+      const begin = !pool ? 'BEGIN' : snapshot && !snapshotShop ? 'BEGIN ISOLATION LEVEL REPEATABLE READ'
         : write ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
       await execute(begin);
       started = true;
@@ -106,6 +106,7 @@ function open(filename) {
         }
         const schema = provisioned ? 'public' : 'retail_pos';
         await client.query(`SET LOCAL search_path = ${schema}; SET LOCAL statement_timeout = '25s'; SET LOCAL lock_timeout = '10s'`);
+        if (snapshotShop) await client.query('SELECT pg_advisory_xact_lock(452100,$1)',[snapshotShop]);
         if (write && token) {
           // Serialize competing checkouts for one shop before reading its stock.
           await client.query('SELECT pg_advisory_xact_lock(452100,shop_id) FROM sessions WHERE token=$1', [token]);
@@ -166,3 +167,8 @@ function open(filename) {
 }
 
 module.exports = {open};
+
+function warning(used,limit) {
+  return [95,85,70].find(n=>limit && used>=limit*n/100) || 0;
+}
+module.exports.warning=warning;

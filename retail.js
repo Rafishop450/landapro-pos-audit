@@ -19,10 +19,11 @@ function startRetailSession(){
   State.settingsEdited=false;
   restoreDraft(saved?.current);
   $('storage-warning').hidden=!State.temporaryStorage;
-  for(const id of ['btn-reset-fresh','btn-restore-backup','btn-open-add-staff']) $(id).hidden=user.role!=='OWNER';
+  for(const id of ['btn-restore-backup','btn-open-add-staff']) $(id).hidden=user.role!=='OWNER';
   if(saved?.current?.cart?.length)showToast('Restored your unfinished sale. Check the quantities before payment.');
 }
 function endRetailSession(){
+  Recovery.reset();
   if(draftKey)sessionStorage.removeItem(draftKey);
   draftKey=null; folder=null; queued=false; clearTimeout(timer);
   $('daily-hub').replaceChildren();
@@ -163,7 +164,7 @@ function renderToday(){
     ${link('lock','Cash drawer',State.closedToday?'Close recorded · Review report':'Count and close the day',State.closedToday?'audit':'close')}</div></div>
     <div class="hub-grid"><div class="panel recent"><div class="panel-header"><h2>Recent receipts</h2><button data-open="operations" class="btn btn-ghost">View all</button></div>
     ${State.recentSales.slice(0,4).map(s=>`<button class="work-row" data-slip="${s.id}"><span>${esc(s.receipt_no)}<small>${esc(s.customer_name)} · ${esc(s.created_at.slice(0,16))}</small></span><small>${esc(s.status==='COMPLETED'?s.payment_method:s.status)}</small><strong>${money(s.grand_total)}</strong></button>`).join('')||'<p class="fine">Your first completed sale will appear here.</p>'}</div>
-    <div class="panel tasks"><h2>Shop records</h2>${link('shield',State.temporaryStorage?'Temporary storage':'Backups',folder?'Folder backup active':State.temporaryStorage?'Records can disappear on restart. Save a copy.':'Choose a folder or export a copy.','copy')}
+    <div class="panel tasks"><h2>Shop records</h2>${link('shield',State.temporaryStorage?'Temporary storage':'Backups',folder?'Folder backup active':State.temporaryStorage?'Records can disappear on restart. Save a copy.':State.user.role==='OWNER'?'Check storage or download a full backup.':'Choose a folder or export a copy.','copy')}
     ${link('download','Stock report','Export stock and price details to CSV','csv')}</div></div>`;
 }
 function openTask(key,day){
@@ -174,7 +175,7 @@ function openTask(key,day){
     switchTab('operations');$('only-due').checked=key==='due';$('customer-filter').value='';renderOperationsTab();
     if(key==='due')$('customer-filter').scrollIntoView({block:'center'});
   } else if(key==='copy'){
-    switchTab('settings');$('backup-panel').scrollIntoView({block:'center'});
+    switchTab('settings');$(State.user.role==='OWNER'?'archive-panel':'backup-panel').scrollIntoView({block:'start'});
   } else if(key==='close') $('btn-open-day-close').click();
   else if(day||key==='weekly'){
     State.currentAuditPeriod=day?'custom':'weekly';
@@ -209,6 +210,19 @@ async function writeCopy(){
   saving=true;
   const destination=folder;
   try{
+    if(State.user?.role==='OWNER'){
+      const scope=workspaceScope();
+      const r=await fetch('/api/archive/download?account='+State.user.id,{cache:'no-store',headers:{'X-POS-Workspace':scope}});
+      if(!r.ok || !r.body || !r.headers.get('content-disposition')?.includes('.pos'))throw new Error('Export failed');
+      if(destination!==folder || scope!==workspaceScope()){await r.body.cancel();return;}
+      const name=shopFileName(shopLabel())+'-backup-'+State.today+'-'+State.copySession+'.pos';
+      const file=await destination.getFileHandle(name,{create:true});
+      const out=await file.createWritable();
+      if(destination!==folder || scope!==workspaceScope()){await out.abort();return;}
+      await r.body.pipeTo(out);
+      if(destination===folder && scope===workspaceScope())$('copy-status').textContent='Full copy saved at '+new Date().toLocaleTimeString()+'. Verify the .pos file before clearing. Keep this tab open.';
+      return;
+    }
     const snap=await api('/api/backup');
     if(!snap.exported_at||snap.workspace_key!==State.shop?.workspace_key||destination!==folder)return;
     const name=shopFileName(snap.settings.shop_name)+'-backup-'+snap.exported_at.slice(0,10)+'-'+State.copySession+'.json';

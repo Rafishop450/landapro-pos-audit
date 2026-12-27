@@ -227,6 +227,7 @@
     </header>
 
     <main class="main-container">
+      <button type="button" id="capacity-banner" hidden></button>
       <section id="tab-today" class="tab-section"><div id="daily-hub"></div></section>
       <!-- TAB 1: VISUAL POS COUNTER -->
       <section id="tab-pos" class="tab-section active">
@@ -688,6 +689,59 @@
 
       <!-- TAB 7: TEAM ACCOUNTS, MINI THERMAL PRINTER & SHOP SETTINGS -->
       <section id="tab-settings" class="tab-section">
+        <section id="archive-panel" class="panel" hidden aria-labelledby="archive-title">
+          <div class="archive-head"><h2 id="archive-title">Storage &amp; backups</h2>
+            <button class="btn btn-ghost" type="button" id="storage-refresh">Refresh usage</button></div>
+          <div class="archive-grid">
+            <div class="capacity">
+              <div class="archive-head"><strong>Shared database</strong><span id="storage-percent">Checking…</span></div>
+              <div id="capacity-info" class="capacity-value">Checking capacity</div>
+              <div class="capacity-track" aria-hidden="true"><i id="capacity-fill"></i></div>
+              <p id="capacity-note">Usage includes all shops and database overhead.</p>
+              <p id="capacity-alert" role="status" hidden></p>
+              <div class="archive-head breakdown"><strong id="storage-shop">This shop</strong><b id="storage-estimate"></b></div>
+              <dl class="space-list">
+                <div><dt>Records</dt><dd id="record-size">—</dd></div>
+                <div><dt id="photo-count">Photos</dt><dd id="photo-size">—</dd></div>
+                <div><dt>Recovery copy</dt><dd id="snapshot-size">—</dd></div>
+              </dl>
+              <div class="archive-head"><span id="unused-note">Checking unused photos…</span>
+                <button class="btn btn-ghost" id="cleanup-photos" disabled>Review cleanup</button></div>
+            </div>
+            <div class="full-copy">
+              <strong>Full shop backup</strong>
+              <p id="last-verified"></p>
+              <p>Save a private copy each month. It includes stock, photos, receipts, returns, balances, expenses, lots, day closes, history and settings. Accounts and PINs stay in the app.</p>
+              <a class="btn btn-success" id="download-archive" download><span data-icon="download"></span> Download full backup</a>
+              <button class="btn btn-ghost" type="button" id="check-archive"><span data-icon="shield"></span> Verify or restore a file</button>
+              <input type="file" id="archive-file" accept=".pos" hidden>
+              <p>Choose your saved .pos file to check it. The app uploads a temporary copy for verification. Clearing is optional and needs a separate confirmation.</p>
+              <progress id="file-progress" hidden max="100" value="0" aria-label="File upload"></progress>
+              <div id="archive-message" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+          <div id="archive-review" hidden>
+            <div class="archive-head"><strong id="review-title"></strong><button class="btn btn-ghost" id="cancel-archive">Close</button></div>
+            <p id="review-detail"></p>
+            <p id="review-totals"></p>
+            <div id="archive-actions">
+              <button class="btn btn-ghost" id="start-fresh" hidden>Review clearing this shop</button>
+              <button class="btn btn-primary" id="recover-file" hidden>Review restore</button>
+            </div>
+            <form id="confirm-archive" hidden>
+              <strong id="confirm-heading"></strong>
+              <p id="confirm-explain"></p>
+              <label class="archive-consent"><input type="checkbox" required id="archive-consent"><span id="consent-label"></span></label>
+              <div class="archive-fields">
+                <label>Owner password<input class="input" id="archive-pass" type="password" autocomplete="current-password" required></label>
+                <label><span id="confirm-instruction"></span><input class="input" autocomplete="off" id="archive-word" required></label>
+              </div>
+              <button class="btn btn-danger" id="archive-submit" disabled></button>
+              <button type="button" class="btn btn-ghost" id="abort-action">Cancel</button>
+              <p role="alert" id="archive-error"></p>
+            </form>
+          </div>
+        </section>
         <div class="panel spotlight-card" style="margin-bottom:18px;">
           <div class="panel-header">
             <div class="panel-title"><span class="title-icon-box" data-icon="users"></span> Staff accounts</div>
@@ -801,7 +855,7 @@
 
             <div class="panel spotlight-card">
               <div class="panel-header">
-                <div class="panel-title"><span class="title-icon-box" data-icon="shield"></span> Backups &amp; recovery</div>
+                <div class="panel-title"><span class="title-icon-box" data-icon="shield"></span> Automatic copies &amp; JSON</div>
               </div>
               <div class="backup-panel" id="backup-panel">
                 <p id="storage-warning" hidden>Temporary hosting. A restart or idle shutdown can erase accounts and records. Save a copy outside Render before closing the shop.</p>
@@ -809,9 +863,9 @@
                   <strong>PostgreSQL storage</strong>
                   <p id="daily-copy-status" role="status"></p>
                   <button type="button" class="btn btn-ghost" id="download-daily" hidden>Download recovery copy</button>
-                  <p>One recovery copy stays in the same database. It updates after the first change of the day and at day close. Keep a separate copy on your device.</p>
+                  <p>One recovery copy stays in the same database. It updates after the first change of the day and at day close when space allows. The photo limit for this copy is 55 MiB. Keep a separate copy on your device.</p>
                 </div>
-                <p>Back up inventory, photos, receipts, balances, expenses and day closes. Account logins and the counter PIN are excluded. Keep exports private.</p>
+                <p>JSON restores support files up to 60 MiB in an empty shop. Owners can use a full .pos backup for large shops. Keep all copies private.</p>
                 <button id="auto-copy" type="button" class="btn btn-success">Choose backup folder</button>
                 <p id="copy-status" role="status">Automatic copies run while this tab stays open. Choose a private folder on this device.</p>
               </div>
@@ -819,7 +873,7 @@
                 <a href="/api/backup" class="btn btn-ghost" style="text-decoration:none;"><span data-icon="download"></span> Export Backup (.json)</a>
                 <button type="button" class="btn btn-primary" id="btn-restore-backup"><span data-icon="upload"></span> Restore Backup (.json)</button>
                 <input type="file" id="restore-backup-file" accept=".json,application/json" style="display:none;" />
-                <button type="button" class="btn btn-danger" id="btn-reset-fresh"><span data-icon="trash"></span> Reset Shop Data</button>
+
               </div>
             </div>
           </div>
@@ -1038,5 +1092,6 @@
   <script src="/thermal.js"></script>
   <script src="/app.js"></script>
   <script src="/retail.js"></script>
+  <script src="/recovery.js"></script>
 </body>
 </html>

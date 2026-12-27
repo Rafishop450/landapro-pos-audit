@@ -1,20 +1,18 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
-const { writeStudioSvgFile } = require('./studio_art');
+const { studioSvg } = require('./studio_art');
 
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const DB_PATH = path.join(DATA_DIR, 'landa_pos_v3.db');
 
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-fs.mkdirSync(BACKUPS_DIR, { recursive: true });
-
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+const db = require('./storage').open(DB_PATH);
+if (!db.postgres) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -94,10 +92,12 @@ const DEFAULT_CATEGORIES = [
   { name: 'Mixed Container Surplus', group: 'Special & Wholesale', icon: 'box', color: '#94a3b8' }
 ];
 
-function initSchema() {
-  db.exec(`
+async function initSchema() {
+  const autoID = db.postgres ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const decimal = db.postgres ? 'NUMERIC' : 'REAL';
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS shops (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_name TEXT NOT NULL,
       shop_tagline TEXT DEFAULT '',
       shop_address TEXT DEFAULT '',
@@ -112,7 +112,7 @@ function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       full_name TEXT NOT NULL,
       login_id TEXT UNIQUE NOT NULL,
@@ -131,7 +131,7 @@ function initSchema() {
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL,
+      expires_at BIGINT NOT NULL,
       created_at TEXT NOT NULL
     );
 
@@ -150,8 +150,15 @@ function initSchema() {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS shop_snapshots (
+      shop_id INTEGER PRIMARY KEY REFERENCES shops(id) ON DELETE CASCADE,
+      saved_at TEXT NOT NULL,
+      payload BYTEA NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_media_shop ON media_files(shop_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS categories (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       group_name TEXT NOT NULL DEFAULT 'Custom Categories',
@@ -164,19 +171,19 @@ function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS lots (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       code TEXT NOT NULL,
       name TEXT NOT NULL,
       supplier_name TEXT DEFAULT '',
       category TEXT DEFAULT 'Mixed Container Surplus',
-      purchase_cost REAL NOT NULL DEFAULT 0,
-      transport_cost REAL NOT NULL DEFAULT 0,
-      total_cost REAL NOT NULL DEFAULT 0,
-      amount_paid REAL NOT NULL DEFAULT 0,
-      balance_due REAL NOT NULL DEFAULT 0,
+      purchase_cost ${decimal} NOT NULL DEFAULT 0,
+      transport_cost ${decimal} NOT NULL DEFAULT 0,
+      total_cost ${decimal} NOT NULL DEFAULT 0,
+      amount_paid ${decimal} NOT NULL DEFAULT 0,
+      balance_due ${decimal} NOT NULL DEFAULT 0,
       expected_pieces INTEGER NOT NULL DEFAULT 1,
-      avg_unit_cost REAL NOT NULL DEFAULT 0,
+      avg_unit_cost ${decimal} NOT NULL DEFAULT 0,
       purchased_at TEXT NOT NULL,
       notes TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'active',
@@ -185,7 +192,7 @@ function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       sku TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -195,9 +202,9 @@ function initSchema() {
       color_hex TEXT DEFAULT '#475569',
       color_name TEXT DEFAULT 'Multi',
       image_url TEXT DEFAULT '',
-      asking_price REAL NOT NULL DEFAULT 0,
-      original_asking_price REAL NOT NULL DEFAULT 0,
-      cost_price REAL NOT NULL DEFAULT 0,
+      asking_price ${decimal} NOT NULL DEFAULT 0,
+      original_asking_price ${decimal} NOT NULL DEFAULT 0,
+      cost_price ${decimal} NOT NULL DEFAULT 0,
       cost_source TEXT NOT NULL DEFAULT 'margin_auto',
       lot_id INTEGER REFERENCES lots(id) ON DELETE SET NULL,
       qty_total INTEGER NOT NULL DEFAULT 1,
@@ -215,20 +222,20 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_items_shop_cat ON items(shop_id, category);
 
     CREATE TABLE IF NOT EXISTS customers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       phone TEXT DEFAULT '',
       notes TEXT DEFAULT '',
-      total_spent REAL NOT NULL DEFAULT 0,
-      credit_balance REAL NOT NULL DEFAULT 0,
+      total_spent ${decimal} NOT NULL DEFAULT 0,
+      credit_balance ${decimal} NOT NULL DEFAULT 0,
       visits_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS sales (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       receipt_no TEXT NOT NULL,
       customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
@@ -237,22 +244,22 @@ function initSchema() {
       cashier_name TEXT DEFAULT 'Owner Counter',
       user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       items_count INTEGER NOT NULL DEFAULT 0,
-      asking_subtotal REAL NOT NULL DEFAULT 0,
-      item_discount_total REAL NOT NULL DEFAULT 0,
-      bill_discount REAL NOT NULL DEFAULT 0,
-      total_discount REAL NOT NULL DEFAULT 0,
-      tax_amount REAL NOT NULL DEFAULT 0,
-      grand_total REAL NOT NULL DEFAULT 0,
-      total_cost REAL NOT NULL DEFAULT 0,
-      gross_profit REAL NOT NULL DEFAULT 0,
+      asking_subtotal ${decimal} NOT NULL DEFAULT 0,
+      item_discount_total ${decimal} NOT NULL DEFAULT 0,
+      bill_discount ${decimal} NOT NULL DEFAULT 0,
+      total_discount ${decimal} NOT NULL DEFAULT 0,
+      tax_amount ${decimal} NOT NULL DEFAULT 0,
+      grand_total ${decimal} NOT NULL DEFAULT 0,
+      total_cost ${decimal} NOT NULL DEFAULT 0,
+      gross_profit ${decimal} NOT NULL DEFAULT 0,
       payment_method TEXT NOT NULL DEFAULT 'CASH',
-      cash_paid REAL NOT NULL DEFAULT 0,
-      digital_paid REAL NOT NULL DEFAULT 0,
+      cash_paid ${decimal} NOT NULL DEFAULT 0,
+      digital_paid ${decimal} NOT NULL DEFAULT 0,
       digital_channel TEXT DEFAULT '',
       digital_ref TEXT DEFAULT '',
-      udhaar_amount REAL NOT NULL DEFAULT 0,
-      cash_tendered REAL NOT NULL DEFAULT 0,
-      change_returned REAL NOT NULL DEFAULT 0,
+      udhaar_amount ${decimal} NOT NULL DEFAULT 0,
+      cash_tendered ${decimal} NOT NULL DEFAULT 0,
+      change_returned ${decimal} NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'COMPLETED',
       notes TEXT DEFAULT '',
       created_at TEXT NOT NULL,
@@ -262,7 +269,7 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_sales_shop_created ON sales(shop_id, created_at);
 
     CREATE TABLE IF NOT EXISTS sale_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
       item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
       sku TEXT NOT NULL,
@@ -271,21 +278,21 @@ function initSchema() {
       image_url TEXT DEFAULT '',
       qty INTEGER NOT NULL DEFAULT 1,
       qty_returned INTEGER NOT NULL DEFAULT 0,
-      asking_price REAL NOT NULL DEFAULT 0,
-      sold_price REAL NOT NULL DEFAULT 0,
-      discount_amount REAL NOT NULL DEFAULT 0,
-      cost_price REAL NOT NULL DEFAULT 0,
-      line_total REAL NOT NULL DEFAULT 0,
-      line_cost REAL NOT NULL DEFAULT 0,
-      line_profit REAL NOT NULL DEFAULT 0
+      asking_price ${decimal} NOT NULL DEFAULT 0,
+      sold_price ${decimal} NOT NULL DEFAULT 0,
+      discount_amount ${decimal} NOT NULL DEFAULT 0,
+      cost_price ${decimal} NOT NULL DEFAULT 0,
+      line_total ${decimal} NOT NULL DEFAULT 0,
+      line_cost ${decimal} NOT NULL DEFAULT 0,
+      line_profit ${decimal} NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS expenses (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       category TEXT NOT NULL,
       title TEXT NOT NULL,
-      amount REAL NOT NULL DEFAULT 0,
+      amount ${decimal} NOT NULL DEFAULT 0,
       payment_source TEXT NOT NULL DEFAULT 'CASH',
       expense_date TEXT NOT NULL,
       notes TEXT DEFAULT '',
@@ -293,32 +300,32 @@ function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS khata_transactions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
       sale_id INTEGER REFERENCES sales(id) ON DELETE SET NULL,
       type TEXT NOT NULL,
-      amount REAL NOT NULL DEFAULT 0,
+      amount ${decimal} NOT NULL DEFAULT 0,
       payment_method TEXT DEFAULT 'CASH',
       notes TEXT DEFAULT '',
       created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS day_closures (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       closure_date TEXT NOT NULL,
-      opening_cash REAL NOT NULL DEFAULT 0,
-      cash_sales REAL NOT NULL DEFAULT 0,
-      khata_cash_in REAL NOT NULL DEFAULT 0,
-      cash_expenses REAL NOT NULL DEFAULT 0,
-      cash_refunds REAL NOT NULL DEFAULT 0,
-      expected_cash REAL NOT NULL DEFAULT 0,
-      counted_cash REAL NOT NULL DEFAULT 0,
-      variance REAL NOT NULL DEFAULT 0,
-      digital_total REAL NOT NULL DEFAULT 0,
-      net_revenue REAL NOT NULL DEFAULT 0,
-      net_profit REAL NOT NULL DEFAULT 0,
+      opening_cash ${decimal} NOT NULL DEFAULT 0,
+      cash_sales ${decimal} NOT NULL DEFAULT 0,
+      khata_cash_in ${decimal} NOT NULL DEFAULT 0,
+      cash_expenses ${decimal} NOT NULL DEFAULT 0,
+      cash_refunds ${decimal} NOT NULL DEFAULT 0,
+      expected_cash ${decimal} NOT NULL DEFAULT 0,
+      counted_cash ${decimal} NOT NULL DEFAULT 0,
+      variance ${decimal} NOT NULL DEFAULT 0,
+      digital_total ${decimal} NOT NULL DEFAULT 0,
+      net_revenue ${decimal} NOT NULL DEFAULT 0,
+      net_profit ${decimal} NOT NULL DEFAULT 0,
       closed_by TEXT DEFAULT 'Shop Owner',
       notes TEXT DEFAULT '',
       created_at TEXT NOT NULL
@@ -329,13 +336,13 @@ function initSchema() {
       user_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(shop_id,request_id)
     );
     CREATE TABLE IF NOT EXISTS sale_returns (
-      id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
-      created_at TEXT NOT NULL, amount REAL NOT NULL, cash REAL NOT NULL, digital REAL NOT NULL,
-      credit REAL NOT NULL, cash_from_sale REAL NOT NULL, note TEXT NOT NULL
+      id ${autoID}, shop_id INTEGER NOT NULL, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL, amount ${decimal} NOT NULL, cash ${decimal} NOT NULL, digital ${decimal} NOT NULL,
+      credit ${decimal} NOT NULL, cash_from_sale ${decimal} NOT NULL, note TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_return_shop ON sale_returns(shop_id,created_at);
     CREATE TABLE IF NOT EXISTS audit_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoID},
       shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
       event_type TEXT NOT NULL,
       severity TEXT NOT NULL DEFAULT 'INFO',
@@ -348,12 +355,12 @@ function initSchema() {
   `);
 }
 
-function hasAnyRegisteredUsers() {
-  const row = plain(db.prepare('SELECT COUNT(*) AS cnt FROM users').get());
+async function hasAnyRegisteredUsers() {
+  const row = plain(await db.prepare('SELECT COUNT(*) AS cnt FROM users').get());
   return Number(row?.cnt || 0) > 0;
 }
 
-function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = '58mm', demo=false) {
+async function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = '58mm', demo=false) {
   const defaults = {
     shop_name: shopInfo.shop_name,
     shop_tagline: shopInfo.shop_tagline || '',
@@ -377,23 +384,23 @@ function provisionDefaultShopConfig(shopId, shopInfo, ownerName, printerWidth = 
     tax_rate_pct: '0'
   };
 
-  const stmt = db.prepare('INSERT OR REPLACE INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?)');
+  const stmt = db.prepare('INSERT INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?) ON CONFLICT(shop_id,key) DO UPDATE SET value=excluded.value');
   for (const [k, v] of Object.entries(defaults)) {
-    stmt.run(shopId, k, String(v));
+    await stmt.run(shopId, k, String(v));
   }
 
   const insCat = db.prepare(`
-    INSERT OR IGNORE INTO categories (shop_id, name, group_name, icon_key, accent_color, is_custom, sort_order, created_at)
-    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+    INSERT INTO categories (shop_id, name, group_name, icon_key, accent_color, is_custom, sort_order, created_at)
+    VALUES (?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT(shop_id,name) DO NOTHING
   `);
   const nowTs = formatLocalDateTime();
-  if(!demo) insCat.run(shopId,'General','General','tag','#126650',0,nowTs);
-  DEFAULT_CATEGORIES.forEach((c, idx) => {
-    insCat.run(shopId, c.name, c.group, c.icon, c.color, idx + 1, nowTs);
-  });
+  if(!demo) await insCat.run(shopId,'General','General','tag','#126650',0,nowTs);
+  for (const [idx, c] of DEFAULT_CATEGORIES.entries()) {
+    await insCat.run(shopId, c.name, c.group, c.icon, c.color, idx + 1, nowTs);
+  }
 }
 
-function seedStarterSampleStockForShop(shopId, ownerName = 'Owner') {
+async function seedStarterSampleStockForShop(shopId, ownerName = 'Owner') {
   const today = formatLocalDate();
   const dMinus1 = shiftDays(today, -1);
   const dMinus3 = shiftDays(today, -3);
@@ -404,9 +411,9 @@ function seedStarterSampleStockForShop(shopId, ownerName = 'Owner') {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
   `);
 
-  const lot1 = Number(insertLot.run(shopId, 'BALE-01', 'Korean Plush Mink Blankets & Cloud Comforters (100kg)', 'Quetta Imported Bedding Depot', 'Double Mink & Korean Blankets', 52000, 2000, 54000, 40000, 14000, 36, 1500, dMinus3, '2-Ply embossed Korean blankets & Razai sets', `${dMinus3} 09:30:00`).lastInsertRowid);
-  const lot2 = Number(insertLot.run(shopId, 'BALE-02', 'Korea Grade-A Puffer & Winter Jackets (80kg)', 'Haji Sherazi Container Market', 'Puffer, Down & Winter Jackets', 42000, 2000, 44000, 44000, 0, 55, 800, dMinus5, 'Branded puffers & windbreakers', `${dMinus5} 10:15:00`).lastInsertRowid);
-  const lot3 = Number(insertLot.run(shopId, 'BALE-03', 'UK/USA Imported Branded Sneakers Lot', 'Karachi Shershah Wholesale', 'Branded Sneakers & Joggers', 35000, 1500, 36500, 30000, 6500, 40, 912.5, dMinus1, 'Clean soles, high margin', `${dMinus1} 11:00:00`).lastInsertRowid);
+  const lot1 = Number((await insertLot.run(shopId, 'BALE-01', 'Korean Plush Mink Blankets & Cloud Comforters (100kg)', 'Quetta Imported Bedding Depot', 'Double Mink & Korean Blankets', 52000, 2000, 54000, 40000, 14000, 36, 1500, dMinus3, '2-Ply embossed Korean blankets & Razai sets', `${dMinus3} 09:30:00`)).lastInsertRowid);
+  const lot2 = Number((await insertLot.run(shopId, 'BALE-02', 'Korea Grade-A Puffer & Winter Jackets (80kg)', 'Haji Sherazi Container Market', 'Puffer, Down & Winter Jackets', 42000, 2000, 44000, 44000, 0, 55, 800, dMinus5, 'Branded puffers & windbreakers', `${dMinus5} 10:15:00`)).lastInsertRowid);
+  const lot3 = Number((await insertLot.run(shopId, 'BALE-03', 'UK/USA Imported Branded Sneakers Lot', 'Karachi Shershah Wholesale', 'Branded Sneakers & Joggers', 35000, 1500, 36500, 30000, 6500, 40, 912.5, dMinus1, 'Clean soles, high margin', `${dMinus1} 11:00:00`)).lastInsertRowid);
 
   const sampleItems = [
     { file: 'studio_royal_mink_double.svg', art: 'mink_blanket', bg: '#0c162c', a1: '#2563eb', a2: '#1e3a8a', title: '2-Ply Embossed Korean King Mink Blanket (5.5kg)', cat: 'Double Mink & Korean Blankets', grade: 'A+ Branded', size: 'King Double', hex: '#1e40af', cname: 'Sapphire Blue', ask: 4200, cost: 1500, lot: lot1, rack: 'Blanket Wall A1', created: `${today} 08:20:00`, qty: 3 },
@@ -432,16 +439,17 @@ function seedStarterSampleStockForShop(shopId, ownerName = 'Owner') {
   let seq = 1001;
   for (const s of sampleItems) {
     const file = 's' + shopId + '_' + s.file;
-    const url = writeStudioSvgFile(UPLOADS_DIR, file, s.art, s.bg, s.a1, s.a2);
-    db.prepare('INSERT OR REPLACE INTO media_files(filename,shop_id,mime_type,data_b64,created_at) VALUES(?,?,?,?,?)')
-      .run(file,shopId,'image/svg+xml', fs.readFileSync(path.join(UPLOADS_DIR,file),'base64'),formatLocalDateTime());
-    ins.run(shopId, `LM-${seq++}`, s.title, s.cat, s.grade, s.size, s.hex, s.cname, url, s.ask, s.ask, s.cost, s.lot, s.qty, s.qty, s.rack, s.created);
+    const url = '/uploads/' + file;
+    const svg = studioSvg(s.art, s.bg, s.a1, s.a2);
+    await db.prepare('INSERT INTO media_files(filename,shop_id,mime_type,data_b64,created_at) VALUES(?,?,?,?,?)')
+      .run(file,shopId,'image/svg+xml', Buffer.from(svg).toString('base64'),formatLocalDateTime());
+    await ins.run(shopId, `LM-${seq++}`, s.title, s.cat, s.grade, s.size, s.hex, s.cname, url, s.ask, s.ask, s.cost, s.lot, s.qty, s.qty, s.rack, s.created);
   }
 
-  logAudit(shopId, 'STARTER_SEED', 'INFO', ownerName, 'CATALOG', 'Loaded example products and stock lots', { count: sampleItems.length });
+  await logAudit(shopId, 'STARTER_SEED', 'INFO', ownerName, 'CATALOG', 'Loaded example products and stock lots', { count: sampleItems.length });
 }
 
-function registerShopAndOwner({
+async function registerShopAndOwner({
   shop_name,
   shop_tagline,
   shop_address,
@@ -464,7 +472,7 @@ function registerShopAndOwner({
   if (!cleanLogin || cleanLogin.length < 3) throw new Error('Valid Email, Username, or Phone Login ID is required (min 3 chars)');
   if (rawPass.length < 6) throw new Error('Password must be at least 6 characters');
 
-  const existingUser = plain(db.prepare('SELECT id FROM users WHERE login_id = ?').get(cleanLogin));
+  const existingUser = plain(await db.prepare('SELECT id FROM users WHERE login_id = ?').get(cleanLogin));
   if (existingUser) throw new Error(`Login ID "${cleanLogin}" is already registered. Please sign in instead.`);
 
   const nowTs = formatLocalDateTime();
@@ -475,9 +483,9 @@ function registerShopAndOwner({
   let shopId = null;
   let userId = null;
 
-  db.exec('BEGIN');
+  await db.exec('BEGIN');
   try {
-    const sRes = db.prepare(`
+    const sRes = await db.prepare(`
       INSERT INTO shops (shop_name, shop_tagline, shop_address, shop_phone, currency, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(
@@ -490,7 +498,7 @@ function registerShopAndOwner({
     );
     shopId = Number(sRes.lastInsertRowid);
 
-    const uRes = db.prepare(`
+    const uRes = await db.prepare(`
       INSERT INTO users (shop_id, full_name, login_id, phone, role, password_salt, password_hash, recovery_salt, recovery_hash, is_active, last_login_at, created_at)
       VALUES (?, ?, ?, ?, 'OWNER', ?, ?, ?, ?, 1, ?, ?)
     `).run(
@@ -507,7 +515,7 @@ function registerShopAndOwner({
     );
     userId = Number(uRes.lastInsertRowid);
 
-    provisionDefaultShopConfig(shopId, {
+    await provisionDefaultShopConfig(shopId, {
       shop_name: cleanShopName,
       shop_tagline,
       shop_address,
@@ -515,25 +523,25 @@ function registerShopAndOwner({
       currency: currency || 'Rs.'
     }, cleanOwnerName, printer_width || '58mm', load_sample_data===true);
 
-    logAudit(shopId, 'SHOP_REGISTER', 'INFO', cleanOwnerName, cleanShopName, `Registered shop "${cleanShopName}" & Owner account (${cleanLogin})`, { shopId, login: cleanLogin });
+    await logAudit(shopId, 'SHOP_REGISTER', 'INFO', cleanOwnerName, cleanShopName, `Registered shop "${cleanShopName}" & Owner account (${cleanLogin})`, { shopId, login: cleanLogin });
 
     if (load_sample_data===true) {
-      seedStarterSampleStockForShop(shopId, cleanOwnerName);
+      await seedStarterSampleStockForShop(shopId, cleanOwnerName);
     }
 
-    db.exec('COMMIT');
+    await db.exec('COMMIT');
   } catch (err) {
-    db.exec('ROLLBACK');
+    await db.exec('ROLLBACK');
     throw err;
   }
 
-  const session = createSession(userId, shopId);
-  return { session, user: getPublicUser(userId), shop: getShop(shopId) };
+  const session = await createSession(userId, shopId);
+  return { session, user: await getPublicUser(userId), shop: await getShop(shopId) };
 }
 
-function authenticateUser(loginId, password) {
+async function authenticateUser(loginId, password) {
   const cleanLogin = String(loginId || '').trim().toLowerCase();
-  const user = plain(db.prepare('SELECT * FROM users WHERE login_id = ?').get(cleanLogin));
+  const user = plain(await db.prepare('SELECT * FROM users WHERE login_id = ?').get(cleanLogin));
   if (!user) throw new Error('Account not found. Check your Email/Username or Register your shop first.');
   if (!Number(user.is_active)) throw new Error('This staff account has been disabled by the Shop Owner.');
 
@@ -542,16 +550,16 @@ function authenticateUser(loginId, password) {
   }
 
   const nowTs = formatLocalDateTime();
-  db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowTs, user.id);
-  logAudit(user.shop_id, 'USER_LOGIN', 'INFO', user.full_name, user.role, `${user.full_name} (${user.role}) signed in`, { login_id: user.login_id });
+  await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowTs, user.id);
+  await logAudit(user.shop_id, 'USER_LOGIN', 'INFO', user.full_name, user.role, `${user.full_name} (${user.role}) signed in`, { login_id: user.login_id });
 
-  const session = createSession(user.id, user.shop_id);
-  return { session, user: getPublicUser(user.id), shop: getShop(user.shop_id) };
+  const session = await createSession(user.id, user.shop_id);
+  return { session, user: await getPublicUser(user.id), shop: await getShop(user.shop_id) };
 }
 
-function resetPasswordWithRecoveryPin(loginId, recoveryPin, newPassword) {
+async function resetPasswordWithRecoveryPin(loginId, recoveryPin, newPassword) {
   const cleanLogin = String(loginId || '').trim().toLowerCase();
-  const user = plain(db.prepare('SELECT * FROM users WHERE login_id = ?').get(cleanLogin));
+  const user = plain(await db.prepare('SELECT * FROM users WHERE login_id = ?').get(cleanLogin));
   if (!user) throw new Error('Account not found');
   if (!user.recovery_hash || !user.recovery_salt) {
     throw new Error('No Recovery Key was configured for this account. Ask your Shop Owner to reset your password.');
@@ -564,65 +572,64 @@ function resetPasswordWithRecoveryPin(loginId, recoveryPin, newPassword) {
   }
 
   const { salt, hash } = hashSecret(String(newPassword));
-  db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, user.id);
-  logAudit(user.shop_id, 'PASSWORD_RESET', 'WARN', user.full_name, user.login_id, `Password reset completed via Recovery Key`, {});
-  return true;
+  await db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, user.id);
+  await logAudit(user.shop_id, 'PASSWORD_RESET', 'WARN', user.full_name, user.login_id, `Password reset completed via Recovery Key`, {});
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+  return user.id;
 }
 
-function createSession(userId, shopId, ttlDays = 30) {
+async function createSession(userId, shopId, ttlDays = 30) {
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = Date.now() + ttlDays * 86400 * 1000;
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO sessions (token, user_id, shop_id, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?)
   `).run(token, userId, shopId, expiresAt, formatLocalDateTime());
   return { token, user_id: userId, shop_id: shopId, expires_at: expiresAt };
 }
 
-function getSessionAuth(token) {
+async function getSessionAuth(token) {
   if (!token) return null;
-  const sess = plain(db.prepare('SELECT * FROM sessions WHERE token = ?').get(String(token)));
+  const sess = plain(await db.prepare('SELECT * FROM sessions WHERE token = ?').get(String(token)));
   if (!sess) return null;
-  if (Number(sess.expires_at) < Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(String(token));
-    return null;
-  }
-  const user = getPublicUser(sess.user_id);
-  if (!user || !Number(user.is_active)) return null;
-  const shop = getShop(sess.shop_id);
-  return { token: sess.token, user, shop, shopId: sess.shop_id };
+  if (Number(sess.expires_at) < Date.now()) return null;
+  const user = await getPublicUser(sess.user_id);
+  if (!user || !Number(user.is_active) || user.shop_id !== sess.shop_id) return null;
+  const shop = await getShop(sess.shop_id);
+  return { token: sess.token, expiresAt: Number(sess.expires_at), user, shop, shopId: sess.shop_id };
 }
 
-function destroySession(token) {
-  if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(String(token));
+async function destroySession(token) {
+  if (token) await db.prepare('DELETE FROM sessions WHERE token = ?').run(String(token));
 }
 
-function getPublicUser(userId) {
-  const u = plain(db.prepare(`
+async function getPublicUser(userId) {
+  const u = plain(await db.prepare(`
     SELECT id, shop_id, full_name, login_id, phone, role, is_active, last_login_at, created_at
     FROM users WHERE id = ?
   `).get(Number(userId)));
   return u;
 }
 
-function getShop(shopId) {
-  const shop=plain(db.prepare('SELECT s.*,i.workspace_key FROM shops s LEFT JOIN shop_identity i ON i.shop_id=s.id WHERE s.id=?').get(Number(shopId)));
+async function getShop(shopId) {
+  const shop=plain(await db.prepare('SELECT s.*,i.workspace_key FROM shops s LEFT JOIN shop_identity i ON i.shop_id=s.id WHERE s.id=?').get(Number(shopId)));
   if(shop && !shop.workspace_key) {
     shop.workspace_key=crypto.randomUUID();
-    db.prepare('INSERT INTO shop_identity(shop_id,workspace_key) VALUES(?,?)').run(shop.id,shop.workspace_key);
+    await db.prepare('INSERT INTO shop_identity(shop_id,workspace_key) VALUES(?,?)').run(shop.id,shop.workspace_key);
   }
   return shop;
 }
 
-function listShopStaff(shopId) {
-  return plainAll(db.prepare(`
+async function listShopStaff(shopId) {
+  return plainAll(await db.prepare(`
     SELECT id, shop_id, full_name, login_id, phone, role, is_active, last_login_at, created_at
     FROM users WHERE shop_id = ?
     ORDER BY CASE WHEN role = 'OWNER' THEN 0 WHEN role = 'MANAGER' THEN 1 ELSE 2 END, id ASC
   `).all(Number(shopId)));
 }
 
-function createStaffMember(shopId, { full_name, login_id, phone, role, password }, actor = 'Owner') {
+async function createStaffMember(shopId, { full_name, login_id, phone, role, password }, actor = 'Owner') {
   const cleanName = String(full_name || '').trim();
   const cleanLogin = String(login_id || '').trim().toLowerCase();
   const cleanRole = ['MANAGER', 'CASHIER'].includes(String(role || '').toUpperCase()) ? String(role).toUpperCase() : 'CASHIER';
@@ -632,67 +639,70 @@ function createStaffMember(shopId, { full_name, login_id, phone, role, password 
   if (!cleanLogin || cleanLogin.length < 3) throw new Error('Login username/email is required (min 3 chars)');
   if (rawPass.length < 6) throw new Error('Staff password must be at least 6 characters');
 
-  if (db.prepare('SELECT 1 FROM users WHERE login_id = ?').get(cleanLogin)) {
+  if (await db.prepare('SELECT 1 FROM users WHERE login_id = ?').get(cleanLogin)) {
     throw new Error(`Login ID "${cleanLogin}" is already taken`);
   }
 
   const { salt, hash } = hashSecret(rawPass);
   const nowTs = formatLocalDateTime();
-  const r = db.prepare(`
+  const r = await db.prepare(`
     INSERT INTO users (shop_id, full_name, login_id, phone, role, password_salt, password_hash, is_active, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
   `).run(shopId, cleanName, cleanLogin, String(phone || '').trim(), cleanRole, salt, hash, nowTs);
 
-  logAudit(shopId, 'STAFF_ADD', 'INFO', actor, cleanLogin, `Created ${cleanRole} login for ${cleanName} (${cleanLogin})`, { role: cleanRole });
-  return getPublicUser(Number(r.lastInsertRowid));
+  await logAudit(shopId, 'STAFF_ADD', 'INFO', actor, cleanLogin, `Created ${cleanRole} login for ${cleanName} (${cleanLogin})`, { role: cleanRole });
+  return await getPublicUser(Number(r.lastInsertRowid));
 }
 
-function updateStaffMember(shopId, targetUserId, { is_active, new_password, role }, actor = 'Owner') {
-  const target = plain(db.prepare('SELECT * FROM users WHERE id = ? AND shop_id = ?').get(Number(targetUserId), Number(shopId)));
+async function updateStaffMember(shopId, targetUserId, { is_active, new_password, role }, actor = 'Owner') {
+  const target = plain(await db.prepare('SELECT * FROM users WHERE id = ? AND shop_id = ?').get(Number(targetUserId), Number(shopId)));
   if (!target) throw new Error('Staff user not found');
-  if (target.role === 'OWNER' && is_active === 0) throw new Error('Primary Shop Owner account cannot be deactivated');
+  if (target.role === 'OWNER' && is_active !== undefined && !is_active) throw new Error('Primary Shop Owner account cannot be deactivated');
 
   if (is_active !== undefined) {
-    db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, target.id);
-    if (!is_active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+    await db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, target.id);
+
   }
   if (role && target.role !== 'OWNER' && ['MANAGER', 'CASHIER'].includes(role)) {
-    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, target.id);
+    await db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, target.id);
   }
   if (new_password && String(new_password).length >= 6) {
     const { salt, hash } = hashSecret(String(new_password));
-    db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, target.id);
+    await db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, target.id);
   }
-  logAudit(shopId, 'STAFF_UPDATE', 'WARN', actor, target.login_id, `Updated staff account ${target.full_name}`, { is_active, role });
-  return getPublicUser(target.id);
+  if ((is_active !== undefined && !is_active) || new_password || (role && role !== target.role)) {
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+  }
+  await logAudit(shopId, 'STAFF_UPDATE', 'WARN', actor, target.login_id, `Updated staff account ${target.full_name}`, { is_active, role });
+  return await getPublicUser(target.id);
 }
 
-function getSettings(shopId) {
-  const rows = plainAll(db.prepare('SELECT key, value FROM shop_settings WHERE shop_id = ?').all(Number(shopId)));
+async function getSettings(shopId) {
+  const rows = plainAll(await db.prepare('SELECT key, value FROM shop_settings WHERE shop_id = ?').all(Number(shopId)));
   const out = {};
   for (const r of rows) out[r.key] = r.value;
   // The registration record is the source of truth even for older imports.
-  const shop=getShop(shopId);
+  const shop=await getShop(shopId);
   if(shop) for(const k of ['shop_name','shop_tagline','shop_address','shop_phone','currency']) out[k]=shop[k];
   return out;
 }
 
-function updateSettings(shopId, updates, actor = 'Owner') {
+async function updateSettings(shopId, updates, actor = 'Owner') {
   const stmt = db.prepare(`
     INSERT INTO shop_settings (shop_id, key, value) VALUES (?, ?, ?)
     ON CONFLICT(shop_id, key) DO UPDATE SET value = excluded.value
   `);
-  db.exec('BEGIN');
+  await db.exec('BEGIN');
   try {
     for (const [k, v] of Object.entries(updates)) {
       if (v !== undefined && v !== null) {
-        stmt.run(shopId, k, String(v));
+        await stmt.run(shopId, k, String(v));
       }
     }
     if (['shop_name','shop_tagline','shop_address','shop_phone','currency'].some(k=>updates[k]!=null)) {
-      const currShop = getShop(shopId);
+      const currShop = await getShop(shopId);
       if (currShop) {
-        db.prepare(`
+        await db.prepare(`
           UPDATE shops SET shop_name = ?, shop_tagline = ?, shop_address = ?, shop_phone = ?, currency = ? WHERE id = ?
         `).run(
           updates.shop_name || currShop.shop_name,
@@ -704,32 +714,32 @@ function updateSettings(shopId, updates, actor = 'Owner') {
         );
       }
     }
-    logAudit(shopId, 'SETTINGS_UPDATE', 'INFO', actor, 'SETTINGS', 'Shop profile & Mini Thermal Printer configuration updated', { fields: Object.keys(updates) });
-    db.exec('COMMIT');
+    await logAudit(shopId, 'SETTINGS_UPDATE', 'INFO', actor, 'SETTINGS', 'Shop profile & Mini Thermal Printer configuration updated', { fields: Object.keys(updates) });
+    await db.exec('COMMIT');
   } catch (err) {
-    db.exec('ROLLBACK');
+    await db.exec('ROLLBACK');
     throw err;
   }
-  return getSettings(shopId);
+  return await getSettings(shopId);
 }
 
-function getCategories(shopId) {
-  return plainAll(db.prepare(`
+async function getCategories(shopId) {
+  return plainAll(await db.prepare(`
     SELECT * FROM categories
     WHERE shop_id = ?
     ORDER BY is_custom DESC, sort_order ASC, name ASC
   `).all(Number(shopId)));
 }
 
-function addCustomCategory(shopId, { name, group_name, icon_key, accent_color }, actor = 'Owner') {
+async function addCustomCategory(shopId, { name, group_name, icon_key, accent_color }, actor = 'Owner') {
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new Error('Category name cannot be empty');
 
-  const existing = plain(db.prepare('SELECT * FROM categories WHERE shop_id = ? AND LOWER(name) = LOWER(?)').get(Number(shopId), cleanName));
+  const existing = plain(await db.prepare('SELECT * FROM categories WHERE shop_id = ? AND LOWER(name) = LOWER(?)').get(Number(shopId), cleanName));
   if (existing) return existing;
 
   const nowTs = formatLocalDateTime();
-  const r = db.prepare(`
+  const r = await db.prepare(`
     INSERT INTO categories (shop_id, name, group_name, icon_key, accent_color, is_custom, sort_order, created_at)
     VALUES (?, ?, ?, ?, ?, 1, 0, ?)
   `).run(
@@ -741,23 +751,23 @@ function addCustomCategory(shopId, { name, group_name, icon_key, accent_color },
     nowTs
   );
 
-  const created = plain(db.prepare('SELECT * FROM categories WHERE id = ?').get(Number(r.lastInsertRowid)));
+  const created = plain(await db.prepare('SELECT * FROM categories WHERE id = ?').get(Number(r.lastInsertRowid)));
   if (actor !== 'Auto') {
-    logAudit(shopId, 'CATEGORY_ADD', 'INFO', actor, created.name, `Created custom category "${created.name}"`, created);
+    await logAudit(shopId, 'CATEGORY_ADD', 'INFO', actor, created.name, `Created custom category "${created.name}"`, created);
   }
   return created;
 }
 
-function deleteCategory(shopId, catId, actor = 'Owner') {
-  const existing = plain(db.prepare('SELECT * FROM categories WHERE id = ? AND shop_id = ?').get(Number(catId), Number(shopId)));
+async function deleteCategory(shopId, catId, actor = 'Owner') {
+  const existing = plain(await db.prepare('SELECT * FROM categories WHERE id = ? AND shop_id = ?').get(Number(catId), Number(shopId)));
   if (!existing) throw new Error('Category not found');
-  db.prepare('DELETE FROM categories WHERE id = ? AND shop_id = ?').run(Number(catId), Number(shopId));
-  logAudit(shopId, 'CATEGORY_DELETE', 'WARN', actor, existing.name, `Removed category "${existing.name}"`, existing);
+  await db.prepare('DELETE FROM categories WHERE id = ? AND shop_id = ?').run(Number(catId), Number(shopId));
+  await logAudit(shopId, 'CATEGORY_DELETE', 'WARN', actor, existing.name, `Removed category "${existing.name}"`, existing);
   return true;
 }
 
-function logAudit(shopId, eventType, severity, actor, entityRef, summary, detailsObj = {}) {
-  db.prepare(`
+async function logAudit(shopId, eventType, severity, actor, entityRef, summary, detailsObj = {}) {
+  await db.prepare(`
     INSERT INTO audit_logs (shop_id, event_type, severity, actor, entity_ref, summary, details_json, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
@@ -772,43 +782,43 @@ function logAudit(shopId, eventType, severity, actor, entityRef, summary, detail
   );
 }
 
-function generateNextSku(shopId) {
-  const row = plain(db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE shop_id = ?').get(Number(shopId)));
+async function generateNextSku(shopId) {
+  const row = plain(await db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE shop_id = ?').get(Number(shopId)));
   let nextNum = (row ? Number(row.cnt) : 0) + 1001;
   let candidate = `LM-${nextNum}`;
-  while (db.prepare('SELECT 1 FROM items WHERE shop_id = ? AND sku = ?').get(Number(shopId), candidate)) {
+  while (await db.prepare('SELECT 1 FROM items WHERE shop_id = ? AND sku = ?').get(Number(shopId), candidate)) {
     nextNum++;
     candidate = `LM-${nextNum}`;
   }
   return candidate;
 }
 
-function generateNextLotCode(shopId) {
-  const row = plain(db.prepare('SELECT COUNT(*) AS cnt FROM lots WHERE shop_id = ?').get(Number(shopId)));
+async function generateNextLotCode(shopId) {
+  const row = plain(await db.prepare('SELECT COUNT(*) AS cnt FROM lots WHERE shop_id = ?').get(Number(shopId)));
   let nextNum = (row ? Number(row.cnt) : 0) + 1;
   let candidate = `BALE-${String(nextNum).padStart(2, '0')}`;
-  while (db.prepare('SELECT 1 FROM lots WHERE shop_id = ? AND code = ?').get(Number(shopId), candidate)) {
+  while (await db.prepare('SELECT 1 FROM lots WHERE shop_id = ? AND code = ?').get(Number(shopId), candidate)) {
     nextNum++;
     candidate = `BALE-${String(nextNum).padStart(2, '0')}`;
   }
   return candidate;
 }
 
-function generateNextReceiptNo(shopId, dateObj = new Date()) {
+async function generateNextReceiptNo(shopId, dateObj = new Date()) {
   const ymd = `${String(dateObj.getFullYear()).slice(-2)}${pad2(dateObj.getMonth() + 1)}${pad2(dateObj.getDate())}`;
   const todayStr = formatLocalDate(dateObj);
-  const countRow = plain(db.prepare(`SELECT COUNT(*) AS cnt FROM sales WHERE shop_id = ? AND substr(created_at, 1, 10) = ?`).get(Number(shopId), todayStr));
+  const countRow = plain(await db.prepare(`SELECT COUNT(*) AS cnt FROM sales WHERE shop_id = ? AND substr(created_at, 1, 10) = ?`).get(Number(shopId), todayStr));
   const seq = (countRow ? Number(countRow.cnt) : 0) + 1;
   let candidate = `RCP-${ymd}-${String(seq).padStart(3, '0')}`;
-  while (db.prepare('SELECT 1 FROM sales WHERE shop_id = ? AND receipt_no = ?').get(Number(shopId), candidate)) {
+  while (await db.prepare('SELECT 1 FROM sales WHERE shop_id = ? AND receipt_no = ?').get(Number(shopId), candidate)) {
     candidate = `RCP-${ymd}-${String(seq).padStart(3, '0')}-${Math.floor(10 + Math.random() * 89)}`;
   }
   return candidate;
 }
 
-function computeAuditReport(shopId, startDate, endDate) {
+async function computeAuditReport(shopId, startDate, endDate) {
   const sid = Number(shopId);
-  const salesSummary = plain(db.prepare(`
+  const salesSummary = plain(await db.prepare(`
     SELECT
       COUNT(*) AS transactions_count,
       COALESCE(SUM(items_count), 0) AS items_sold_count,
@@ -828,7 +838,7 @@ function computeAuditReport(shopId, startDate, endDate) {
       AND status != 'REFUNDED'
   `).get(sid, startDate, endDate));
 
-  const refundSummary = plain(db.prepare(`
+  const refundSummary = plain(await db.prepare(`
     SELECT
       COUNT(*) AS refunded_bills_count,
       COALESCE(SUM(grand_total), 0) AS refunded_amount
@@ -837,17 +847,17 @@ function computeAuditReport(shopId, startDate, endDate) {
       AND status = 'REFUNDED' AND NOT EXISTS (SELECT 1 FROM sale_returns WHERE sale_id=sales.id)
   `).get(sid, startDate, endDate));
 
-  const returns = db.prepare(`SELECT COUNT(DISTINCT sale_id) AS bills, coalesce(sum(amount),0) AS amount,
+  const returns = await db.prepare(`SELECT COUNT(DISTINCT sale_id) AS bills, coalesce(sum(amount),0) AS amount,
     coalesce(sum(cash),0) AS cash, coalesce(sum(digital),0) AS digital FROM sale_returns
     WHERE shop_id=? AND substr(created_at,1,10) BETWEEN ? AND ?`).get(sid,startDate,endDate);
   // Receipt totals are net of returns. Move tender adjustments to the day the money moved.
-  const original = db.prepare(`SELECT coalesce(sum(r.cash_from_sale),0) AS cash, coalesce(sum(r.digital),0) AS digital
+  const original = await db.prepare(`SELECT coalesce(sum(r.cash_from_sale),0) AS cash, coalesce(sum(r.digital),0) AS digital
     FROM sale_returns r JOIN sales s ON s.id=r.sale_id WHERE r.shop_id=? AND substr(s.created_at,1,10) BETWEEN ? AND ?`).get(sid,startDate,endDate);
   salesSummary.cash_sales_collected += original.cash - returns.cash;
   salesSummary.digital_sales_collected += original.digital - returns.digital;
   refundSummary.refunded_bills_count += returns.bills;
   refundSummary.refunded_amount += returns.amount;
-  const expenseSummary = plain(db.prepare(`
+  const expenseSummary = plain(await db.prepare(`
     SELECT
       COUNT(*) AS expenses_count,
       COALESCE(SUM(amount), 0) AS total_expenses,
@@ -857,7 +867,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     WHERE shop_id = ? AND expense_date >= ? AND expense_date <= ?
   `).get(sid, startDate, endDate));
 
-  const expensesByCategory = plainAll(db.prepare(`
+  const expensesByCategory = plainAll(await db.prepare(`
     SELECT category, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total
     FROM expenses
     WHERE shop_id = ? AND expense_date >= ? AND expense_date <= ?
@@ -865,7 +875,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     ORDER BY total DESC
   `).all(sid, startDate, endDate));
 
-  const khataRecovery = plain(db.prepare(`
+  const khataRecovery = plain(await db.prepare(`
     SELECT
       COALESCE(SUM(amount), 0) AS total_recovered,
       COALESCE(SUM(CASE WHEN payment_method = 'CASH' THEN amount ELSE 0 END), 0) AS cash_recovered,
@@ -875,7 +885,7 @@ function computeAuditReport(shopId, startDate, endDate) {
       AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
   `).get(sid, startDate, endDate));
 
-  const uploadsInPeriod = plain(db.prepare(`
+  const uploadsInPeriod = plain(await db.prepare(`
     SELECT
       COUNT(*) AS items_uploaded_rows,
       COALESCE(SUM(qty_total), 0) AS units_uploaded,
@@ -885,7 +895,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     WHERE shop_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
   `).get(sid, startDate, endDate));
 
-  const categoryBreakdown = plainAll(db.prepare(`
+  const categoryBreakdown = plainAll(await db.prepare(`
     SELECT
       si.category,
       SUM(si.qty - si.qty_returned) AS units_sold,
@@ -902,7 +912,7 @@ function computeAuditReport(shopId, startDate, endDate) {
   `).all(sid, startDate, endDate));
 
   // Per-Cashier / Staff Counter Performance Audit
-  const cashierBreakdown = plainAll(db.prepare(`
+  const cashierBreakdown = plainAll(await db.prepare(`
     SELECT
       cashier_name,
       COUNT(*) AS bills_count,
@@ -917,7 +927,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     ORDER BY revenue DESC
   `).all(sid, startDate, endDate));
 
-  const dailySalesRows = plainAll(db.prepare(`
+  const dailySalesRows = plainAll(await db.prepare(`
     SELECT
       substr(created_at, 1, 10) AS day,
       COUNT(*) AS bills,
@@ -932,7 +942,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     ORDER BY day ASC
   `).all(sid, startDate, endDate));
 
-  const dailyExpRows = plainAll(db.prepare(`
+  const dailyExpRows = plainAll(await db.prepare(`
     SELECT expense_date AS day, SUM(amount) AS expenses
     FROM expenses
     WHERE shop_id = ? AND expense_date >= ? AND expense_date <= ?
@@ -951,7 +961,7 @@ function computeAuditReport(shopId, startDate, endDate) {
   }));
 
   const todayStr = formatLocalDate();
-  const availableItems = plainAll(db.prepare(`
+  const availableItems = plainAll(await db.prepare(`
     SELECT id, sku, title, category, grade, image_url, asking_price, cost_price, qty_available, created_at
     FROM items
     WHERE shop_id = ? AND status = 'available' AND qty_available > 0
@@ -996,30 +1006,22 @@ function computeAuditReport(shopId, startDate, endDate) {
     }
   }
 
-  const lotsRaw = plainAll(db.prepare(`SELECT * FROM lots WHERE shop_id = ? ORDER BY id DESC`).all(sid));
+  const lotsRaw = plainAll(await db.prepare(`SELECT * FROM lots WHERE shop_id = ? ORDER BY id DESC`).all(sid));
+  const byLot = rows => new Map(rows.map(r => [r.lot_id, r]));
+  const stock = byLot(await db.prepare(`
+    SELECT lot_id, SUM(qty_total) AS uploaded_pieces, SUM(qty_available) AS remaining_pieces,
+      SUM(qty_sold) AS sold_pieces, SUM(qty_available * asking_price) AS unsold_asking_value
+    FROM items WHERE shop_id = ? AND lot_id IS NOT NULL GROUP BY lot_id`).all(sid));
+  const proceeds = byLot(await db.prepare(`
+    SELECT i.lot_id, SUM(si.line_total) AS realized_revenue
+    FROM sale_items si JOIN items i ON i.id=si.item_id JOIN sales s ON s.id=si.sale_id
+    WHERE s.shop_id = ? AND i.shop_id=s.shop_id AND i.lot_id IS NOT NULL AND s.status != 'REFUNDED'
+    GROUP BY i.lot_id`).all(sid));
   let totalSupplierPayable = 0;
   const lotsAudit = lotsRaw.map((lot) => {
     totalSupplierPayable += Number(lot.balance_due || 0);
-    const itemStats = plain(db.prepare(`
-      SELECT
-        COALESCE(SUM(qty_total), 0) AS uploaded_pieces,
-        COALESCE(SUM(qty_available), 0) AS remaining_pieces,
-        COALESCE(SUM(qty_sold), 0) AS sold_pieces,
-        COALESCE(SUM(qty_available * asking_price), 0) AS unsold_asking_value
-      FROM items
-      WHERE shop_id = ? AND lot_id = ?
-    `).get(sid, lot.id));
-
-    const revStats = plain(db.prepare(`
-      SELECT
-        COALESCE(SUM(si.line_total), 0) AS realized_revenue,
-        COALESCE(SUM(si.discount_amount * (si.qty - si.qty_returned)), 0) AS discounts_given
-      FROM sale_items si
-      JOIN items i ON i.id = si.item_id
-      JOIN sales s ON s.id = si.sale_id
-      WHERE s.shop_id = ? AND i.lot_id = ? AND s.status != 'REFUNDED'
-    `).get(sid, lot.id));
-
+    const itemStats = stock.get(lot.id) || {};
+    const revStats = proceeds.get(lot.id) || {};
     const totalCost = Number(lot.total_cost || 0);
     const realizedRev = Number(revStats.realized_revenue || 0);
     const recoveryPct = totalCost > 0 ? Math.round((realizedRev / totalCost) * 1000) / 10 : 100;
@@ -1040,7 +1042,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     };
   });
 
-  const settings = getSettings(sid);
+  const settings = await getSettings(sid);
   const openingFloat = Number(settings.opening_cash_float || 0);
   const netRevenue = Number(salesSummary.net_sales_revenue || 0);
   const grossMerchProfit = Number(salesSummary.gross_merchandise_profit || 0);
@@ -1057,7 +1059,7 @@ function computeAuditReport(shopId, startDate, endDate) {
     Number(khataRecovery.cash_recovered || 0) -
     Number(expenseSummary.cash_expenses || 0);
 
-  const totalUdhaarReceivable = Number(plain(db.prepare(`SELECT COALESCE(SUM(credit_balance), 0) AS total FROM customers WHERE shop_id = ?`).get(sid)).total || 0);
+  const totalUdhaarReceivable = Number(plain(await db.prepare(`SELECT COALESCE(SUM(credit_balance), 0) AS total FROM customers WHERE shop_id = ?`).get(sid)).total || 0);
 
   const smartInsights = [];
   if (categoryBreakdown.length > 0) {
@@ -1160,9 +1162,8 @@ function computeAuditReport(shopId, startDate, endDate) {
   };
 }
 
-initSchema();
-
 module.exports = {
+  initSchema,
   db,
   DATA_DIR,
   UPLOADS_DIR,

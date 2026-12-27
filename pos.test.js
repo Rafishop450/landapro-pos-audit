@@ -7,16 +7,28 @@ const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
 const {once}=require('node:events');
 const {setTimeout:delay}=require('node:timers/promises');
 test('Retail POS workflow checks',async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'retail-test-'));
+  const pg=process.env.POS_TEST_DATABASE_URL || '';
+  // Never test against a configured service. Use a new, empty local database for each run.
+  if(pg){
+    const url=new URL(pg);
+    assert.ok(['127.0.0.1','localhost'].includes(url.hostname)&&!url.search&&/^\/retailtest_[a-z0-9_]+$/.test(url.pathname),'Require a fresh loopback retailtest_* database');
+  }
+  let dir=fs.mkdtempSync(path.join(os.tmpdir(),'retail-test-'));
   const port=32000+Math.floor(Math.random()*10000);
   const base='http://127.0.0.1:'+port;
-  const proc=spawn(process.execPath,['--no-warnings','server.js'],{cwd:__dirname,env:{...process.env,DATA_DIR:dir,PORT:String(port),RENDER:''},stdio:['ignore','pipe','inherit']});
+  const launch=()=>spawn(process.execPath,['--no-warnings','server.js'],{cwd:__dirname,env:{...process.env,POS_DATABASE_URL:pg,DATA_DIR:dir,PORT:String(port),RENDER:''},stdio:['ignore','pipe','inherit']});
+  let proc=launch();
+  const ready=async()=>Promise.race([once(proc.stdout,'data'),once(proc,'exit').then(()=>{throw new Error('Server stopped before startup')})]);
   t.after(async()=>{if(proc.exitCode===null){const end=once(proc,'exit');proc.kill();await end;}fs.rmSync(dir,{recursive:true,force:true});});
-  await once(proc.stdout,'data');
+  await ready();
   function client(){
     let cookie='';
     return async function api(url,body,method=body?'POST':'GET',expected=0){
       const r=await fetch(base+'/api/'+url,{method,headers:{cookie,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+      if(url.startsWith('../uploads/')) {
+        assert.equal(r.status,expected||200);
+        return Buffer.from(await r.arrayBuffer());
+      }
       const obj=await r.json();
       if(expected)assert.equal(r.status,expected,url+' '+obj.error);else assert.ok(r.ok,url+' '+obj.error);
       if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
@@ -114,7 +126,8 @@ test('Retail POS workflow checks',async t=>{
     assert.equal((await get()).todayAudit.pnl.net_sales_revenue,1200);
     await delay(2900);
     const folder=path.join(dir,'backups');
-    const copy=JSON.parse(fs.readFileSync(path.join(folder,fs.readdirSync(folder)[0])));
+    const copy=pg ? await api('backup?copy=daily') : JSON.parse(fs.readFileSync(path.join(folder,fs.readdirSync(folder)[0])));
+    if(pg) await staff('backup?copy=daily',null,'GET',403);
     assert.equal(copy.day_closures.length,1);assert.equal(copy.sales.length,restored.sales.length);
   });
   await t.test('Two shop profiles, ledgers and backups remain independent',async()=>{
@@ -164,10 +177,75 @@ test('Retail POS workflow checks',async t=>{
     await api('restore',snap);
     assert.equal((await get()).settings.shop_name,snap.settings.shop_name);
   });
+  await t.test('Two counters sell the last unit concurrently and retry a receipt',async()=>{
+    const last=(await api('items',{title:'Final unit',qty:1,asking_price:45})).items[0];
+    const data={items:[{item_id:last.id,qty:1}]};
+    const attempts=await Promise.allSettled([api('sales',data),staff('sales',data)]);
+    assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+    assert.match(attempts.find(r=>r.status==='rejected').reason.message,/Stock or price changed/);
+    assert.equal((await get()).items.find(i=>i.id===last.id).qty_available,0);
+    const reference={...quick,request_id:randomUUID()};
+    const [one,two]=await Promise.all([api('sales',reference),api('sales',reference)]);
+    assert.equal(one.sale.id,two.sale.id);
+  });
+  await t.test('Reject an incomplete batch without saving partial inventory or media',async()=>{
+    const before=await api('backup');
+    await api('items',{items:[{title:'Invalid batch',image_data:'data:image/png;base64,AAAA',qty:1},{qty:-3}]},'POST',400);
+    const after=await api('backup');
+    assert.deepEqual(after.items,before.items);
+    assert.deepEqual(after.media_files,before.media_files);
+  });
+  await t.test('Records, sessions, photos, and shop scope survive an application restart',async()=>{
+    const img='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const item=(await api('items',{title:'Test photo',qty:3,asking_price:5,image_data:'data:image/png;base64,'+img})).items[0];
+    const sale={request_id:randomUUID(),items:[{item_id:item.id,qty:2}]};
+    const ticket=await api('sales',sale);
+    const different=client();
+    const otherLogin={login_id:'other-test',password:randomUUID()};
+    await different('auth/register',{shop_name:'Separate shop',full_name:'Other owner',...otherLogin});
+    const before=await api('backup');
+    const daily=pg ? await api('backup?copy=daily') : null;
+    const end=once(proc,'exit');
+    proc.kill('SIGKILL');await end;
+    if(pg){
+      assert.deepEqual(fs.readdirSync(dir),[]);
+      fs.rmSync(dir,{recursive:true,force:true});
+      dir=fs.mkdtempSync(path.join(os.tmpdir(),'retail-restart-'));
+    }
+    proc=launch();
+    await ready();
+    const status=await api('auth/status');
+    assert.ok(status.authenticated);
+    assert.equal(status.storage,pg?'postgresql':'sqlite');
+    assert.equal((await staff('bootstrap')).user.role,'CASHIER');
+    assert.equal((await different('bootstrap')).shop.shop_name,'Separate shop');
+    assert.equal((await different('bootstrap')).items.length,0);
+    const media='..'+item.image_url;
+    assert.equal((await api(media)).toString('base64'),img);
+    await different(media,null,'GET',404);
+    await different('sales/'+ticket.sale.id,null,'GET',404);
+    assert.equal((await api('sales',sale)).sale.id,ticket.sale.id);
+    const after=await api('backup');
+    for(const key of Object.keys(before))if(key!=='exported_at')assert.deepEqual(after[key],before[key],key);
+    if(pg)assert.deepEqual(await api('backup?copy=daily'),daily);
+    await api('auth/logout',{});
+    await api('auth/login',{login_id,password});
+    assert.equal((await get()).items.find(i=>i.id===item.id).qty_available,1);
+  });
   await t.test('Recovery and fresh start on isolated test records',async()=>{
     const new_password=randomUUID();await api('auth/logout',{});
     await api('auth/recover',{login_id,recovery_pin,new_password});
     await api('auth/login',{login_id,password:new_password});
     await api('reset-fresh',{});assert.equal((await get()).items.length,0);
   });
+});
+
+test('Render refuses to start without a configured database',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'retail-config-'));
+  try {
+    const service=spawn(process.execPath,['server.js'],{cwd:__dirname,env:{...process.env,DATA_DIR:dir,POS_DATABASE_URL:'',RENDER:'true',PORT:'0'},stdio:'ignore'});
+    const [code]=await once(service,'exit');
+    assert.equal(code,1);
+    assert.deepEqual(fs.readdirSync(dir),[]);
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });

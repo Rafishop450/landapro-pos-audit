@@ -1,6 +1,3 @@
-const fs = require('node:fs');
-const path = require('node:path');
-
 // Studio-lit vector product photography renders (ZERO emojis — crisp architectural & textile silhouettes,
 // lighting gradients, stitching, fabric folds, and soft studio drop-shadows)
 function getArtworkInnerSvg(artType, accent1, accent2) {
@@ -165,9 +162,8 @@ function getArtworkInnerSvg(artType, accent1, accent2) {
   }
 }
 
-function writeStudioSvgFile(uploadsDir, filename, artType, bgDark, accent1, accent2, sku, gradeLabel) {
-  const filePath = path.join(uploadsDir, filename);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="420" viewBox="0 0 480 400">
+function studioSvg(artType, bgDark, accent1, accent2) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="420" viewBox="0 0 480 400">
     <defs>
       <radialGradient id="studioBg" cx="50%" cy="38%" r="72%">
         <stop offset="0%" stop-color="#1e293b"/>
@@ -183,8 +179,6 @@ function writeStudioSvgFile(uploadsDir, filename, artType, bgDark, accent1, acce
     <circle cx="240" cy="185" r="145" fill="${accent1}" opacity="0.11"/>
     ${getArtworkInnerSvg(artType, accent1, accent2)}
   </svg>`;
-  fs.writeFileSync(filePath, svg, 'utf8');
-  return `/uploads/${filename}`;
 }
 
-module.exports = { writeStudioSvgFile };
+module.exports = { studioSvg };

@@ -1,5 +1,5 @@
 // ============================================================================
-// Retail POS 4.1
+// Retail POS 4.2
 // ============================================================================
 
 const State = {
@@ -731,6 +731,8 @@ async function loadBootstrap() {
   }
   State.user = data.user;
   State.shop = data.shop || State.shop;
+  $('cloud-recovery').hidden = data.storage !== 'postgresql' || State.user.role !== 'OWNER';
+  showDailyCopy(data.snapshotAt);
   State.settings = { ...data.settings, shop_name:State.shop.shop_name };
   State.categories = data.categories || [];
   State.staff = data.staff || [];
@@ -783,6 +785,14 @@ function connectLiveEvents() {
       },280);
     };
     es.addEventListener('connected',()=>{ syncState('Live'); if(disconnected) refresh(); disconnected=false; });
+    es.addEventListener('snapshot',event=>{
+      if (!State.authenticated || es!==State.sseSource || State.user?.role!=='OWNER') return;
+      const info=JSON.parse(event.data);
+      if(info.failed) {
+        $('daily-copy-status').textContent='Recovery copy failed. Export a backup now.';
+        showToast('Recovery copy failed. Export your backup from Settings.','#bc3d34');
+      } else showDailyCopy(info.savedAt);
+    });
     es.onerror=()=>{ disconnected=true; syncState(navigator.onLine?'Reconnecting':'Offline'); };
     ['inventory_updated','categories_updated','sale_completed','sale_refunded','expenses_updated','customers_updated','lots_updated','settings_updated','day_closed'].forEach(event=>es.addEventListener(event,refresh));
   } catch {}

@@ -1,6 +1,6 @@
 {
   "name": "retail-workspace-pos",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Multi-shop retail point of sale with inventory, receipts and reports",
   "main": "server.js",
   "scripts": {
@@ -17,5 +17,8 @@
     "retail",
     "landa-maal"
   ],
-  "license": "PRIVATE"
+  "license": "PRIVATE",
+  "dependencies": {
+    "pg": "8.23.1"
+  }
 }

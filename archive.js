@@ -306,6 +306,8 @@ async function route(req,res,url,auth,sendJson,broadcast) {
       check(body.confirm===op.toUpperCase() && body.accept===true,'Read the warning and confirm the action.');
       await password(auth,body.password);
       if(op==='clear'){
+        check(body.selection==='all-shop-records','Select all shop records after verifying your backup. Refresh the page if this option is missing.');
+        check(!await empty(sid),'This shop has no stock or transactions to clear.');
         check(x.current && await same(auth,x.checked.header,x.checked.sum),'Shop records changed. Download and verify a fresh backup before clearing.');
         // Keep today's high-water mark so fresh sales do not reuse printed receipt numbers.
         const today=formatLocalDate();
@@ -313,10 +315,11 @@ async function route(req,res,url,auth,sendJson,broadcast) {
         const n=(await db.prepare("SELECT count(*) AS n FROM sales WHERE shop_id=? AND substr(created_at,1,10)=?").get(sid,today)).n;
         const floor=(prior?.startsWith(today+'/')?Number(prior.split('/')[1]):0)+Number(n);
         if(floor)await db.prepare("INSERT INTO shop_settings(shop_id,key,value) VALUES(?,'receipt_floor',?) ON CONFLICT(shop_id,key) DO UPDATE SET value=excluded.value").run(sid,today+'/'+floor);
-        await db.prepare("UPDATE shop_settings SET value='0' WHERE shop_id=? AND key='opening_cash_float'").run(sid);
+        await db.prepare("UPDATE shop_settings SET value='0' WHERE shop_id=? AND key='opening_cash_float' AND value<>'0'").run(sid);
         for (const t of ['checkout_requests','sale_returns','khata_transactions','sales','items','lots','expenses','customers','day_closures','media_files','audit_logs','shop_snapshots']) {
           await db.prepare('DELETE FROM '+t+' WHERE shop_id=?').run(sid);
         }
+        check(await empty(sid),'Unable to confirm deletion. Changes rolled back.');
       } else {
         check(await empty(sid),'This shop has records. Preserve and clear them first. Restore does not merge periods.');
         const imported=await inspect(x.file,auth,await importerFor(auth));

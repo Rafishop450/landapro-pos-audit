@@ -276,7 +276,7 @@ async function buildShopBackupObject(shopId) {
 
   return {
     exported_at: formatLocalDateTime(),
-    app: 'Retail POS 4.3',
+    app: 'Retail POS 4.3.1',
     workspace_key: (await getShop(sid)).workspace_key,
     format_version: 4,
     shop_id: sid,
@@ -377,7 +377,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'Retail POS 4.3',
+        app: 'Retail POS 4.3.1',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
         temporaryStorage, storage
@@ -1727,7 +1727,7 @@ async function start() {
   server.listen(PORT, '0.0.0.0', () => {
   const lan = getLanUrls(PORT);
   console.log(`\n========================================================`);
-  console.log(`  Retail POS 4.3`);
+  console.log(`  Retail POS 4.3.1`);
   console.log(`  Counter PC URL : http://localhost:${PORT}`);
   if (lan.length > 0) {
     console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);

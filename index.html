@@ -720,17 +720,24 @@
               <div id="archive-message" role="status" aria-live="polite"></div>
             </div>
           </div>
+          <section class="clear-panel" id="delete-panel" aria-labelledby="delete-title">
+            <div class="archive-head">
+              <strong id="delete-title"><span data-icon="trash"></span> Delete shop records</strong>
+              <label class="all-records"><input type="checkbox" id="select-all-records" disabled aria-describedby="selection-help" autocomplete="off"> Select all shop records</label>
+            </div>
+            <p id="selection-help" role="status">Download and verify a current .pos backup to unlock selection. Your saved files stay on your device.</p>
+          </section>
           <div id="archive-review" hidden>
             <div class="archive-head"><strong id="review-title"></strong><button class="btn btn-ghost" id="cancel-archive">Close</button></div>
             <p id="review-detail"></p>
             <p id="review-totals"></p>
             <div id="archive-actions">
-              <button class="btn btn-ghost" id="start-fresh" hidden>Review clearing this shop</button>
               <button class="btn btn-primary" id="recover-file" hidden>Review restore</button>
             </div>
             <form id="confirm-archive" hidden>
               <strong id="confirm-heading"></strong>
               <p id="confirm-explain"></p>
+              <ul id="selected-groups" hidden aria-label="Selected records"></ul>
               <label class="archive-consent"><input type="checkbox" required id="archive-consent"><span id="consent-label"></span></label>
               <div class="archive-fields">
                 <label>Owner password<input class="input" id="archive-pass" type="password" autocomplete="current-password" required></label>

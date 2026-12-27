@@ -19,7 +19,7 @@ const Recovery=(()=>{
     text('capacity-info',limit?bytes(Math.max(0,limit-used))+' free':bytes(used)+' used');
     $('capacity-fill').style.width=Math.min(100,pct)+'%';
     text('capacity-note',limit?'About '+bytes(used)+' of '+bytes(limit)+' allocated across all shops. Freed space may be reused before the meter falls.':'Includes database overhead. No shared limit reported.');
-    const alert=danger?'Back up now. Pause new sales if saving fails.':level===85?'Back up now and check unused photos.':level?'Plan a backup and review storage soon.':'';
+    const alert=danger?'Back up now. If saves fail, pause sales. Clearing this shop may not free enough shared storage.':level===85?'Back up now and review unused photos before the database fills.':level?'Plan a backup and review storage soon.':'';
     const large=media.bytes>55*1048576 || records+media.bytes>60*1048576 || danger;
     text('capacity-alert',[alert,large?'Automatic database copies may be paused. Use the full .pos backup.':''].filter(Boolean).join(' '));show('capacity-alert',level||large);
     text('storage-shop',shopLabel());
@@ -59,18 +59,50 @@ const Recovery=(()=>{
     if(first)refresh();
     else defer=setTimeout(refresh,900);
   }
+  function canSelect() {
+    return !!(proof?.matches && !proof.canRestore && owner());
+  }
+  function selectionState(){
+    const checkbox=$('select-all-records');
+    checkbox.disabled=busy || !canSelect();
+    const hint=!proof?'Download and verify a current .pos backup to unlock selection. Your saved files stay on your device.':
+      proof.canRestore?'This shop has no stock or transactions to delete.':
+      !proof.matches?'This file differs from the current shop. Download and verify a fresh backup.':
+      checkbox.checked?'All record groups for '+shopLabel()+' are selected. No records have been deleted yet.':
+      'Backup verified. Select all to review deletion for '+shopLabel()+' only. Your .pos files stay on your device.';
+    text('selection-help',hint);
+  }
+  function listSelected(){
+    const c=proof.totals;
+    const groups=[
+      [c.items,'products'],[c.media_files,'photos'],[c.lots,'stock lots'],
+      [c.sales,'receipts'],[c.sale_items,'receipt lines'],[c.sale_returns,'returns'],
+      [c.customers,'customers'],[c.khata_transactions,'ledger entries'],
+      [c.expenses,'expenses'],[c.day_closures,'day closes'],[c.audit_logs,'activity entries'],
+      [c.checkout_requests,'checkout references']
+    ];
+    const labels=groups.filter(([n])=>n>0).map(([n,label])=>n.toLocaleString()+' '+label);
+    if(storage?.recovery)labels.push('Recovery copy');
+    $('selected-groups').replaceChildren(...labels.map(label=>{
+      const li=document.createElement('li');li.textContent=label;return li;
+    }));
+    show('selected-groups',true);
+  }
   function closeForm(){
+    $('select-all-records').checked=false;
+    $('selected-groups').replaceChildren();show('selected-groups',false);
+    selectionState();
     $('confirm-archive').reset();show('confirm-archive',false);
     text('archive-error','');op=null;
     show('archive-actions',true);
     $('archive-submit').disabled=true;
   }
   function closeReview(){
-    closeForm();proof=null;show('archive-review',false);
+    proof=null;closeForm();show('archive-review',false);
     for(const id of ['review-title','review-detail','review-totals'])text(id,'');
   }
   function lock(value){
-    busy=value;
+    busy=value;selectionState();
     for(const id of ['check-archive','cancel-archive','abort-action'])$(id).disabled=value;
     $('cleanup-photos').disabled=busy||!storage?.media.unused;
     show('file-progress',false);
@@ -89,10 +121,10 @@ const Recovery=(()=>{
     text('review-title',info.shop+' · '+info.at);
     text('review-totals',c.items+' products · '+c.sales+' receipts · '+c.sale_returns+' returns · '+c.customers+' customers · '+c.khata_transactions+' ledger entries · '+c.lots+' lots · '+c.expenses+' expenses · '+c.day_closures+' day closes · '+c.media_files+' photos');
     text('review-detail',info.matches?'Verified against current records. Keep a second copy in a private location. You can close this panel and keep trading.':info.canRestore?'File integrity checked. You can restore into this empty shop.':'This file differs from the shop’s current records. To start fresh, download and verify a new backup. Restoring requires an empty shop.');
-    show('start-fresh',info.matches&&!info.canRestore);
+    selectionState();
     show('recover-file',info.canRestore&&!info.matches);
     show('archive-review',true);
-    $('archive-review').scrollIntoView({block:'nearest'});
+    $(canSelect()?'delete-panel':'archive-review').scrollIntoView({block:'start'});
   }
   async function verify(file){
     if(!file || !owner() || busy)return;
@@ -125,17 +157,23 @@ const Recovery=(()=>{
     if(!proof||!owner()||busy)return;
     closeForm();op=next;
     const clear=op==='clear';
-    text('confirm-heading',clear?'Clear records and start fresh':'Restore into this shop');
+    if(clear){
+      if(!canSelect()){closeForm();return;}
+      $('select-all-records').checked=true;
+      listSelected();selectionState();
+    }
+    text('confirm-heading',clear?'Delete all selected shop records?':'Restore into this shop');
     text('confirm-explain',clear?'This permanently clears '+shopLabel()+'’s stock, photos, sales, returns, customer and supplier balances, lots, expenses, day closes, activity history and recovery copy. Opening cash resets to zero. Staff, other settings and categories stay. Save outstanding balances separately before starting fresh.':'This loads records, profile, categories and settings from the selected backup into '+shopLabel()+'. It keeps your logins and PIN. Separate periods cannot be merged.');
     text('consent-label',clear?'I have saved a second copy and understand that all balances, stock and opening cash will start at zero.':'I want to restore this file and its settings into this shop.');
     text('confirm-instruction','Type '+op.toUpperCase());
-    text('archive-submit',clear?'Clear this shop’s records':'Restore this backup');
+    text('archive-submit',clear?'Delete selected records':'Restore this backup');
     $('archive-submit').className=clear?'btn btn-danger':'btn btn-primary';
     show('archive-actions',false);show('confirm-archive',true);
     $('confirm-archive').scrollIntoView({block:'nearest'});
   }
   function validate(){
-    $('archive-submit').disabled=busy||!op||!$('archive-consent').checked||!$('archive-pass').value||$('archive-word').value!==op.toUpperCase();
+    const missingSelection=op==='clear'&&(!canSelect()||!$('select-all-records').checked);
+    $('archive-submit').disabled=busy||missingSelection||!op||!$('archive-consent').checked||!$('archive-pass').value||$('archive-word').value!==op.toUpperCase();
   }
   async function submit(e){
     e.preventDefault();validate();
@@ -146,11 +184,11 @@ const Recovery=(()=>{
     const cmd=op,scope=workspaceScope();
     lock(true);validate();text('archive-error','Checking the shop and confirming the save…');
     try{
-      await api('/api/archive/'+cmd,'POST',{ticket:proof.ticket,password:$('archive-pass').value,confirm:$('archive-word').value,accept:$('archive-consent').checked});
+      await api('/api/archive/'+cmd,'POST',{ticket:proof.ticket,selection:cmd==='clear'?'all-shop-records':undefined,password:$('archive-pass').value,confirm:$('archive-word').value,accept:$('archive-consent').checked});
       if(scope!==workspaceScope())return;
       closeReview();folder=null;clearTimeout(timer);State.heldCarts=[];restoreDraft();saveDraft();
       State.settingsEdited=false;
-      message(cmd==='clear'?'Shop cleared. Keep the saved file to restore it later.':'Shop restored from your file.');
+      message(cmd==='clear'?'This shop’s records were deleted. Keep the backup. Refresh usage before resuming sales.':'Shop restored from your file.');
       showToast(cmd==='clear'?'Shop cleared after verification.':'Shop restored.');
       await loadBootstrap();refresh();
     }catch(err){if(scope===workspaceScope()){text('archive-error',err.message);message(err.message,true);}}
@@ -169,7 +207,11 @@ const Recovery=(()=>{
       if(proof)api('/api/archive/cancel','POST',{ticket:proof.ticket}).catch(()=>{});
       closeReview();clearMessage();
     };
-    $('start-fresh').onclick=()=>openForm('clear');
+    $('select-all-records').onchange=e=>{
+      if(busy)return;
+      if(e.target.checked && canSelect())openForm('clear');
+      else closeForm();
+    };
     $('recover-file').onclick=()=>openForm('restore');
     $('abort-action').onclick=closeForm;
     $('confirm-archive').oninput=validate;

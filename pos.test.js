@@ -50,7 +50,7 @@ test('Retail POS workflow checks',async t=>{
     }
     return {ticket,...await call('archive/verify',{ticket},'POST',expected)};
   }
-  const action=(ticket,password,confirm='CLEAR')=>({ticket,password,confirm,accept:true});
+  const action=(ticket,password,confirm='CLEAR')=>({ticket,password,confirm,accept:true,selection:confirm==='CLEAR'?'all-shop-records':undefined});
   async function clear(call,password){
     const copy=await download(call), verified=await verify(call,copy);
     assert.equal(verified.matches,true);
@@ -298,6 +298,26 @@ test('Retail POS workflow checks',async t=>{
     assert.equal((await verify(api,file)).matches,false);
     assert.ok((await get()).items.some(i=>i.title==='New after download'));
     assert.equal((await other('bootstrap')).items.length,0);
+  });
+  await t.test('Clearing needs an explicit select-all choice and preserves the other shop',async()=>{
+    const testShop=client(), password=randomUUID();
+    const original=await api('backup');
+    await testShop('auth/register',{shop_name:'Fresh start',login_id:randomUUID(),password,full_name:'Second owner'});
+    const receipt=(await testShop('sales',quick)).sale;
+    const saved=await download(testShop);
+    const {ticket}=await verify(testShop,saved);
+    for (const selection of [undefined,'','all-shops','sales']) {
+      await testShop('archive/clear',{...action(ticket,password),selection},'POST',400);
+    }
+    assert.equal((await testShop('bootstrap')).recentSales[0].id,receipt.id);
+    await testShop('archive/clear',action(ticket,password));
+    const empty=await testShop('bootstrap');
+    assert.equal(empty.recentSales.length,0);
+    const after=(await testShop('sales',quick)).sale;
+    assert.notEqual(after.receipt_no,receipt.receipt_no);
+    assert.equal((await testShop('bootstrap')).recentSales[0].id,after.id);
+    const current=await api('backup');
+    for(const k of ['items','sales','customers','khata_transactions','media_files'])assert.deepEqual(current[k],original[k]);
   });
   await t.test('Full file round trip, link mapping, balances, photo bytes, reuse and owner retention',async()=>{
     const current=await get(),original=await api('backup');

@@ -1,4 +1,4 @@
-# Retail POS 4.3
+# Retail POS 4.3.1
 
 The public entry screen is neutral. Each registration creates an independent shop with a unique login ID. A separate registration creates another business. To share inventory and sales with a colleague, the owner adds a staff login in Settings.
 
@@ -31,7 +31,7 @@ For local development without a URL, SQLite stores records and media in the data
 1. Finish sales and stock edits on all counters. In Settings → Storage & backups choose **Download full backup**. Keep two private copies in separate locations. This compressed file contains customer and financial information and is not encrypted.
 2. Select **Verify or restore a file** and choose the saved .pos file. Check the shop name, date and counts. If they match, close the panel for a normal monthly backup. A reminder appears in a later calendar month until verification. The app also warns at 70%, 85% and 95% of estimated shared capacity.
 3. For extra space, review unused photos first. Cleanup excludes every photo still linked to a product, archived item or receipt. Space can become reusable while allocated size remains unchanged. Check provider capacity before relying on new writes.
-4. Only for a complete fresh start, verify a current file, select **Review clearing this shop**, confirm the second copy, enter the owner password and type CLEAR. Clearing removes stock, sales, returns, customers, balances, ledger, lots, day closes, expenses, audit history, photos and the rolling recovery copy. Opening cash resets to zero. Registration, staff, PIN, categories and other settings stay. A new audit entry records the action.
+4. Only for a complete fresh start, verify a current file, check **Select all shop records** under **Delete shop records**, review the counts, confirm the second copy, enter the owner password and type CLEAR. Choose **Delete selected records** to finish. Clearing removes stock, sales, returns, customers, balances, ledger, lots, day closes, expenses, audit history, photos and the rolling recovery copy. Opening cash resets to zero. Registration, staff, PIN, categories and other settings stay. A new audit entry records the action.
 5. To go back, choose the saved file again in the same empty shop. Review the restore, enter the owner password and type RESTORE. Check the latest receipt, stock and balances. The archive restores the business profile, categories and settings. Separate periods cannot be merged. Save and verify the newer period before clearing it if you need to load an earlier one.
 
 Account credentials, staff accounts, active sessions, counter PIN and unsaved drafts stay out of exports. Keep a database-level recovery plan for loss of the underlying registered shop. This workflow needs its original shop identity.

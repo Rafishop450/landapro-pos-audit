@@ -8,9 +8,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Rafi POS" />
   <title>Retail POS • Shop access</title>
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="manifest" href="/manifest.webmanifest?v=4.4.2" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4.4.2" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=4.4.2" />
+  <link rel="shortcut icon" href="/favicon.ico?v=4.4.2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4.4.2" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/retail.css" />
 </head>
@@ -1147,7 +1149,10 @@
   <div class="modal-backdrop" id="modal-install-guide">
     <div class="modal-box" style="max-width:520px;">
       <div class="panel-header">
-        <div class="panel-title"><span class="title-icon-box" data-icon="download"></span> <span>Install App on PC, Android &amp; iPhone</span></div>
+        <div class="panel-title">
+          <img src="/icon-192.png?v=4.4.2" alt="Rafi POS Logo" style="width:42px;height:42px;flex-shrink:0;" />
+          <span>Install App on PC, Android &amp; iPhone</span>
+        </div>
         <button class="btn btn-ghost" onclick="closeModal('modal-install-guide')" aria-label="Close install guide" style="padding:5px 10px;"><span data-icon="x"></span></button>
       </div>
       <p class="fine" style="margin-bottom:12px;">Open this link in your device's main browser (Google Chrome, Microsoft Edge, or iPhone Safari) to install full-screen onto your Desktop or Home Screen:</p>

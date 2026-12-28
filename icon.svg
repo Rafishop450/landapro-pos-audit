@@ -1,9 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0d302a"/>
-  <rect x="44" y="44" width="424" height="424" rx="88" fill="#124238" stroke="#67dbb5" stroke-opacity="0.32" stroke-width="6"/>
-  <g transform="translate(96, 92)" fill="none" stroke="#acf0c9" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <polygon points="160 20 20 90 160 160 300 90 160 20" fill="#acf0c9" fill-opacity="0.18"/>
-    <polyline points="20 165 160 235 300 165"/>
-    <polyline points="20 235 160 305 300 235"/>
+  <defs>
+    <linearGradient id="medallionBg" x1="0.12" y1="0.08" x2="0.88" y2="0.92">
+      <stop offset="0%" stop-color="#1a755d"/>
+      <stop offset="48%" stop-color="#0e3e32"/>
+      <stop offset="100%" stop-color="#061d17"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="0.30" cy="0.22" r="0.58">
+      <stop offset="0%" stop-color="#3cd0a4" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#0e3e32" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="0.1" y1="0.05" x2="0.9" y2="0.95">
+      <stop offset="0%" stop-color="#bff7db" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#4fb896" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#1f5948" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="bagGrad" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c9f5df"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#02100d" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <!-- Complete Circular Luxury Medallion (Transparent Outer Canvas) -->
+  <circle cx="256" cy="256" r="240" fill="url(#medallionBg)"/>
+  <circle cx="256" cy="256" r="240" fill="url(#topGlow)"/>
+  <circle cx="256" cy="256" r="235" fill="none" stroke="url(#rimGrad)" stroke-width="10"/>
+  <circle cx="256" cy="256" r="218" fill="none" stroke="#acf0c9" stroke-opacity="0.14" stroke-width="2.5"/>
+
+  <!-- Center Floating Retail Bag & Verified Receipt Emblem -->
+  <g filter="url(#softShadow)">
+    <!-- Arched Bag Handle -->
+    <path d="M 204 196 V 172 A 52 52 0 0 1 308 172 V 196" fill="none" stroke="#acf0c9" stroke-width="22" stroke-linecap="round"/>
+    <!-- Rounded Retail Bag / Thermal Slip Body -->
+    <rect x="146" y="186" width="220" height="196" rx="42" fill="url(#bagGrad)"/>
+    <!-- Handle Rivet Dots -->
+    <circle cx="204" cy="214" r="8" fill="#126650" fill-opacity="0.35"/>
+    <circle cx="308" cy="214" r="8" fill="#126650" fill-opacity="0.35"/>
+    <!-- Bold Emerald Precision Verified Checkmark -->
+    <path d="M 206 286 L 240 320 L 310 250" fill="none" stroke="#0d4a3a" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'retail-pos-shell-v4.4.1';
+const CACHE_NAME = 'retail-pos-shell-v4.4.2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -16,6 +16,10 @@ const SHELL_ASSETS = [
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
+  '/apple-touch-icon.png',
+  '/favicon.ico',
   '/counter.webp'
 ];
 

@@ -4,9 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d302a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Rafi POS" />
   <title>Retail POS • Shop access</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/retail.css" />
 </head>
@@ -29,9 +33,14 @@
       </div>
       <div class="auth-form-pane">
         <div class="compact-brand"><span data-icon="layers"></span> Retail POS</div>
-        <div id="auth-welcome-banner" style="margin-bottom:16px;">
-          <div style="font-size:22px;font-weight:800;letter-spacing:-0.35px;" role="heading" aria-level="2" id="auth-heading">Sign In to Your Shop</div>
-          <div style="font-size:12.8px;color:var(--text-muted);margin-top:4px;" id="auth-subheading">Access your POS terminal, thermal printer, and live audits.</div>
+        <div id="auth-welcome-banner" style="margin-bottom:16px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:22px;font-weight:800;letter-spacing:-0.35px;" role="heading" aria-level="2" id="auth-heading">Sign In to Your Shop</div>
+            <div style="font-size:12.8px;color:var(--text-muted);margin-top:4px;" id="auth-subheading">Access your POS terminal, thermal printer, and live audits.</div>
+          </div>
+          <button type="button" class="btn btn-ghost pwa-install-trigger" id="btn-install-pwa-auth" style="padding:7px 12px;font-size:12px;">
+            <span data-icon="download"></span> Install App
+          </button>
         </div>
 
         <div class="auth-tabs" id="auth-tabs">
@@ -214,6 +223,7 @@
         </div>
 
         <button type="button" class="btn btn-warning" id="offline-sync-pill" hidden></button>
+        <button type="button" class="btn btn-ghost pwa-install-trigger" id="btn-install-pwa-hdr" title="Install Full-Screen App on PC or Phone" style="padding:6px 10px;font-size:11.5px;min-height:34px;"><span data-icon="download"></span> Install</button>
         <button type="button" class="icon-pill-btn" id="btn-toggle-sound" title="Toggle POS Audio"></button>
         <button type="button" class="icon-pill-btn" id="btn-toggle-theme" title="Switch Dark / Daylight Theme"></button>
         <button type="button" class="icon-pill-btn" id="btn-toggle-lock" title="Quick Counter PIN Lock"></button>
@@ -866,7 +876,7 @@
             <div class="panel spotlight-card">
               <div class="panel-header">
                 <div class="panel-title"><span class="title-icon-box" data-icon="phone"></span> Use another device &amp; Offline App</div>
-                <button type="button" class="btn btn-primary" id="btn-install-pwa" hidden><span data-icon="download"></span> Install App</button>
+                <button type="button" class="btn btn-primary pwa-install-trigger" id="btn-install-pwa"><span data-icon="download"></span> Install App</button>
               </div>
               <p class="fine">Open the sign-in link on your phone to sync stock photos, install as a full-screen offline-ready app, or connect a 10-minute monitor to keep cloud hosting instant 24/7.</p>
               <div id="lan-urls-box"></div>
@@ -1130,6 +1140,35 @@
         <input type="text" id="barcode-manual-input" class="input mono" style="flex:1;" placeholder="Or type / scan SKU (LM-1001) or RCP-..." autocomplete="off" />
         <button type="submit" class="btn btn-success"><span data-icon="check"></span> Go</button>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL 7: CROSS-PLATFORM INSTALL APP GUIDE (WINDOWS / ANDROID / IPHONE) -->
+  <div class="modal-backdrop" id="modal-install-guide">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="panel-header">
+        <div class="panel-title"><span class="title-icon-box" data-icon="download"></span> <span>Install App on PC, Android &amp; iPhone</span></div>
+        <button class="btn btn-ghost" onclick="closeModal('modal-install-guide')" aria-label="Close install guide" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+      <p class="fine" style="margin-bottom:12px;">Open this link in your device's main browser (Google Chrome, Microsoft Edge, or iPhone Safari) to install full-screen onto your Desktop or Home Screen:</p>
+      <div class="keepalive-row" style="margin-top:0;margin-bottom:14px;">
+        <strong id="install-app-url-text" style="font-size:13.5px;color:var(--accent);overflow-wrap:anywhere;">https://rafi-shop.onrender.com</strong>
+        <button type="button" class="btn btn-success" id="btn-copy-install-url"><span data-icon="copy"></span> Copy App Link</button>
+      </div>
+      <div style="display:grid;gap:10px;">
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);">
+          <strong style="font-size:13px;display:block;margin-bottom:3px;">1. Windows / Laptop Counter PC (Chrome or Edge)</strong>
+          <span class="fine">Open the link in <strong>Google Chrome</strong> or <strong>Edge</strong>, then click the <strong>Install icon</strong> on the right side of the URL address bar (or click <strong>Install App</strong> on this page). It adds a shortcut right on your Desktop &amp; Taskbar.</span>
+        </div>
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);">
+          <strong style="font-size:13px;display:block;margin-bottom:3px;">2. Android Phone / Tablet (Chrome)</strong>
+          <span class="fine">Open the link in <strong>Chrome on Android</strong>, tap <strong>Install App</strong> (or tap the <strong>⋮ 3-dots menu</strong> at top-right &rarr; <strong>Install app / Add to Home screen</strong>).</span>
+        </div>
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);">
+          <strong style="font-size:13px;display:block;margin-bottom:3px;">3. iPhone / iPad (Safari)</strong>
+          <span class="fine">Open the link in <strong>Safari</strong>, tap the bottom <strong>Share</strong> button, scroll down, and tap <strong>Add to Home Screen</strong>.</span>
+        </div>
+      </div>
     </div>
   </div>
 

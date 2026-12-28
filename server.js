@@ -389,7 +389,7 @@ const server = http.createServer(async (req, res) => {
     const ALLOWED_FRONTEND_ASSETS = new Set([
       'index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js',
       'favicon.ico', 'counter.webp', 'retail.css', 'retail.js', 'recovery.js',
-      'features.js', 'manifest.webmanifest', 'icon.svg', 'sw.js'
+      'features.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'sw.js'
     ]);
     if (method === 'GET' && !pathname.startsWith('/api/') && !pathname.startsWith('/uploads/')) {
       const cleanRel = pathname === '/' ? 'index.html' : path.basename(pathname);

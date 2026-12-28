@@ -18,22 +18,34 @@
   let deferredInstallPrompt = null;
   let flushingOffline = false;
 
+  function syncPwaButtonsVisibility() {
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+    document.querySelectorAll('.pwa-install-trigger').forEach((btn) => {
+      btn.hidden = Boolean(isStandalone);
+      if (deferredInstallPrompt) {
+        btn.classList.add('btn-primary');
+        btn.classList.remove('btn-ghost');
+      }
+    });
+  }
+
   function registerPwaAndKeepAlive() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
+    syncPwaButtonsVisibility();
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
-      const btn = document.getElementById('btn-install-pwa');
-      if (btn) btn.hidden = false;
+      syncPwaButtonsVisibility();
     });
 
     window.addEventListener('appinstalled', () => {
       deferredInstallPrompt = null;
-      const btn = document.getElementById('btn-install-pwa');
-      if (btn) btn.hidden = true;
+      document.querySelectorAll('.pwa-install-trigger').forEach((b) => { b.hidden = true; });
+      closeModal('modal-install-guide');
       showToast('App installed on this device!');
     });
 
@@ -47,6 +59,10 @@
     const healthUrlEl = document.getElementById('keepalive-url-text');
     if (healthUrlEl) {
       healthUrlEl.textContent = `${window.location.origin}/api/health`;
+    }
+    const installUrlEl = document.getElementById('install-app-url-text');
+    if (installUrlEl) {
+      installUrlEl.textContent = window.location.origin;
     }
   }
 
@@ -780,14 +796,26 @@
     registerPwaAndKeepAlive();
 
     // PWA Install & Keep-Alive Copy
-    document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
-      if (!deferredInstallPrompt) {
-        showToast('Use your browser menu -> "Install App" or "Add to Home Screen".');
+    const triggerInstallOrGuide = async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice?.outcome === 'accepted') deferredInstallPrompt = null;
         return;
       }
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice;
-      deferredInstallPrompt = null;
+      openModal('modal-install-guide');
+    };
+    document.querySelectorAll('.pwa-install-trigger').forEach((btn) => {
+      btn.addEventListener('click', triggerInstallOrGuide);
+    });
+
+    document.getElementById('btn-copy-install-url')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.origin);
+        showToast('Copied App Link! Paste into Chrome, Edge, or Safari to install.');
+      } catch {
+        showToast(window.location.origin);
+      }
     });
 
     document.getElementById('btn-copy-keepalive')?.addEventListener('click', async () => {

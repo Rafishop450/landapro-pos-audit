@@ -111,7 +111,8 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
-  '.ico': 'image/x-icon'
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8'
 };
 
 function sendJson(res, statusCode, obj, extraHeaders = {}) {
@@ -377,7 +378,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'Retail POS 4.3.1',
+        app: 'Retail POS 4.4',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
         temporaryStorage, storage
@@ -385,7 +386,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Serve Public Frontend Shell Assets (supports both ./public/ and root flat layout safely)
-    const ALLOWED_FRONTEND_ASSETS = new Set(['index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js', 'favicon.ico', 'counter.webp', 'retail.css', 'retail.js', 'recovery.js']);
+    const ALLOWED_FRONTEND_ASSETS = new Set([
+      'index.html', 'styles.css', 'app.js', 'icons.js', 'thermal.js',
+      'favicon.ico', 'counter.webp', 'retail.css', 'retail.js', 'recovery.js',
+      'features.js', 'manifest.webmanifest', 'icon.svg', 'sw.js'
+    ]);
     if (method === 'GET' && !pathname.startsWith('/api/') && !pathname.startsWith('/uploads/')) {
       const cleanRel = pathname === '/' ? 'index.html' : path.basename(pathname);
       const targetAsset = ALLOWED_FRONTEND_ASSETS.has(cleanRel) ? cleanRel : 'index.html';
@@ -1727,7 +1732,7 @@ async function start() {
   server.listen(PORT, '0.0.0.0', () => {
   const lan = getLanUrls(PORT);
   console.log(`\n========================================================`);
-  console.log(`  Retail POS 4.3.1`);
+  console.log(`  Retail POS 4.4`);
   console.log(`  Counter PC URL : http://localhost:${PORT}`);
   if (lan.length > 0) {
     console.log(`  Mobile Camera  : ${lan[0]} (Same Wi-Fi)`);

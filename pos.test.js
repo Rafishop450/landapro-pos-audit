@@ -350,6 +350,39 @@ test('Retail POS workflow checks',async t=>{
     await api('auth/login',{login_id,password:new_password});
     await api('reset-fresh',{},'POST',409);await clear(api,new_password);assert.equal((await get()).items.length,0);
   });
+  await t.test('PWA assets, offline idempotent sync and item exchange accounting',async()=>{
+    for (const [asset, type] of [['manifest.webmanifest','application/manifest+json'],['icon.svg','image/svg+xml'],['sw.js','application/javascript'],['features.js','application/javascript']]) {
+      const r = await fetch(base + '/' + asset);
+      assert.equal(r.status, 200, asset);
+      assert.ok((r.headers.get('content-type') || '').includes(type), asset + ' mime');
+      const txt = await r.text();
+      assert.ok(txt.length > 40, asset + ' non-empty');
+    }
+    const created = (await api('items',{items:[
+      {title:'Jacket A',category:'Winter Jackets',asking_price:1800,cost_price:800,qty:1},
+      {title:'Blanket B',category:'Mink Blankets',asking_price:3000,cost_price:1300,qty:1}
+    ]})).items;
+    const origSale = (await api('sales',{items:[{item_id:created[0].id,qty:1,asking_price:1800,sold_price:1800}],payment_method:'CASH',cash_tendered:1800})).sale;
+    await api('sales/'+origSale.id+'/return-item',{sale_item_id:origSale.items[0].id,return_qty:1,expected_count:1});
+    assert.equal((await get()).items.find(i=>i.id===created[0].id).qty_available,1);
+
+    const offlineReqId = randomUUID();
+    const exPayload = {
+      request_id: offlineReqId,
+      items:[{item_id:created[1].id,qty:1,asking_price:3000,sold_price:3000}],
+      payment_method:'CASH',
+      cash_tendered:3000,
+      notes:`EXCHANGE|${origSale.receipt_no}|${created[0].sku}|1800`
+    };
+    const synced1 = (await api('sales',exPayload)).sale;
+    const synced2 = await api('sales',exPayload);
+    assert.equal(synced2.replayed,true);
+    assert.equal(synced1.id,synced2.sale.id);
+    assert.ok(synced1.notes.startsWith('EXCHANGE|'));
+    const audit = (await api('audit?period=daily')).report;
+    assert.equal(audit.pnl.net_sales_revenue,3000);
+    assert.equal(audit.pnl.pure_net_profit,1700);
+  });
 });
 
 test('Render refuses to start without a configured database',async()=>{

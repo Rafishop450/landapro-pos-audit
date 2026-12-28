@@ -21,8 +21,12 @@ function startRetailSession(){
   $('storage-warning').hidden=!State.temporaryStorage;
   for(const id of ['btn-restore-backup','btn-open-add-staff']) $(id).hidden=user.role!=='OWNER';
   if(saved?.current?.cart?.length)showToast('Restored your unfinished sale. Check the quantities before payment.');
+  window.OfflineQueue?.renderOfflineQueueBadge();
+  setTimeout(()=>window.OfflineQueue?.flushOfflineQueue(), 900);
 }
 function endRetailSession(){
+  State.activeExchange=null;
+  window.ExchangeFlow?.updateExchangeBanner();
   Recovery.reset();
   if(draftKey)sessionStorage.removeItem(draftKey);
   draftKey=null; folder=null; queued=false; clearTimeout(timer);
@@ -38,6 +42,7 @@ function endRetailSession(){
   if(State.cameraStream)stopCamera();
   $('auto-copy').textContent='Choose backup folder';
   if(window.showDirectoryPicker)$('copy-status').textContent='Choose a private folder to start a new backup session.';
+  window.OfflineQueue?.renderOfflineQueueBadge();
 }
 function draft(){
   return {cart:State.cart,fields:Object.fromEntries(saleFields.map(id=>[id,$(id).value])),method:State.payMethod,request:State.request,total:computeCartMath().grandTotal};
@@ -101,8 +106,7 @@ function paymentStatus(m){
   const left=cents(m.grandTotal-cash-digital);
   const split=['UDHAAR','SPLIT'].includes(State.payMethod);
   let err='',info='';
-  if (!navigator.onLine)err='Offline. Wait for a connection to finish the sale.';
-  else if (!State.cart.length)err='';
+  if (!State.cart.length)err='';
   else if (State.cart.some(c=>c.item_id&&!State.items.some(i=>i.id===c.item_id&&i.qty_available>=c.qty&&i.asking_price===c.asking_price&&i.status==='available')))err='Stock or price changed. Remove the affected item and scan it again.';
   else if(value('cart-bill-discount')>m.soldSub||value('cart-bill-discount')<0)err='Check the bill discount.';
   else if(State.payMethod==='CASH' && $('cash-tendered-input').value!=='' && value('cash-tendered-input')<m.grandTotal)err='Still due '+money(m.grandTotal-value('cash-tendered-input'));
@@ -113,6 +117,10 @@ function paymentStatus(m){
     else if (left>0&&!$('cart-customer-select').value&&!$('cart-cust-name').value.trim())err='Choose a customer or enter a name for credit.';
     else info=left?'Udhaar balance '+money(left):'Paid in full';
   }
+  if (!err && !navigator.onLine && m.totalQty > 0) {
+    info = 'Offline mode — Slip will print now & auto-sync when internet reconnects.';
+  }
+  window.ExchangeFlow?.updateExchangeBanner();
   $('payment-note').hidden=!(err||info);
   $('payment-note').textContent=err||info;
   $('payment-note').classList.toggle('bad',!!err);
@@ -165,9 +173,11 @@ function renderToday(){
     <div class="hub-grid"><div class="panel recent"><div class="panel-header"><h2>Recent receipts</h2><button data-open="operations" class="btn btn-ghost">View all</button></div>
     ${State.recentSales.slice(0,4).map(s=>`<button class="work-row" data-slip="${s.id}"><span>${esc(s.receipt_no)}<small>${esc(s.customer_name)} · ${esc(s.created_at.slice(0,16))}</small></span><small>${esc(s.status==='COMPLETED'?s.payment_method:s.status)}</small><strong>${money(s.grand_total)}</strong></button>`).join('')||'<p class="fine">Your first completed sale will appear here.</p>'}</div>
     <div class="panel tasks"><h2>Shop records</h2>${link('shield',State.temporaryStorage?'Temporary storage':'Backups',folder?'Folder backup active':State.temporaryStorage?'Records can disappear on restart. Save a copy.':State.user.role==='OWNER'?'Check storage or download a full backup.':'Choose a folder or export a copy.','copy')}
+    ${link('whatsapp','Owner audit digest','Send closing profit & discount report via WhatsApp or email','digest')}
     ${link('download','Stock report','Export stock and price details to CSV','csv')}</div></div>`;
 }
 function openTask(key,day){
+  if(key==='digest') return window.OwnerDigest?.openOwnerAuditDigest();
   if(key==='low'||key==='aging'||key==='csv'){
     switchTab('inventory');$('inv-status-filter').value=key==='csv'?'all':key;
     $('inv-search').value=''; renderInventoryTable(); if(key==='csv')exportStock();

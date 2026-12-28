@@ -776,6 +776,8 @@ async function loadBootstrap() {
   renderToday();
   if (first && !isRestrictedView()) switchTab('today');
   if (isRestrictedView() && $('tab-today').classList.contains('active')) switchTab('pos');
+  window.BaleTierPricer?.renderBaleTierBar();
+  window.OfflineQueue?.renderOfflineQueueBadge();
 }
 
 function connectLiveEvents() {
@@ -841,9 +843,11 @@ function renderHeader() {
     document.getElementById('hdr-user-role').textContent = State.user.role;
   }
 
-  const serialTxt = window.ThermalEngine.isSerialConnected()
-    ? `ESC/POS (${State.settings.printer_width || '58mm'})`
-    : `${State.settings.printer_width || '58mm'} Thermal`;
+  const serialTxt = window.ThermalEngine.isBluetoothConnected?.()
+    ? `BT (${window.ThermalEngine.getBluetoothPrinterName()})`
+    : (window.ThermalEngine.isSerialConnected()
+      ? `ESC/POS (${State.settings.printer_width || '58mm'})`
+      : `${State.settings.printer_width || '58mm'} Thermal`);
   document.getElementById('serial-status-pill').textContent = serialTxt;
 
   if (State.todayAudit) {
@@ -1465,31 +1469,63 @@ async function completeSaleCheckout() {
       digital_ref: document.getElementById('digital-ref-input').value.trim(),
       customer_id: custId ? Number(custId) : null,
       customer_name: custName || 'Walk-in Customer',
-      customer_phone: custId ? '' : custPhone
+      customer_phone: custId ? '' : custPhone,
+      notes: State.activeExchange
+        ? `EXCHANGE|${State.activeExchange.from_receipt}|${State.activeExchange.returned_sku}|${State.activeExchange.credit}`
+        : ''
     };
 
+    const cartSnapshot = State.cart.map((c) => ({ ...c }));
     payload.request_id = await checkoutReference(payload);
-    const res = await api('/api/sales', 'POST', payload);
+
+    let res = null;
+    let queuedOfflineSale = null;
+    if (!navigator.onLine && window.OfflineQueue) {
+      queuedOfflineSale = await window.OfflineQueue.queueSaleOffline(payload, cartSnapshot, m);
+    } else {
+      try {
+        res = await api('/api/sales', 'POST', payload);
+      } catch (netErr) {
+        if (!navigator.onLine && window.OfflineQueue) {
+          queuedOfflineSale = await window.OfflineQueue.queueSaleOffline(payload, cartSnapshot, m);
+        } else {
+          throw netErr;
+        }
+      }
+    }
+
     State.request = null;
     State.cart=[];
+    State.activeExchange = null;
+    window.ExchangeFlow?.updateExchangeBanner();
     restoreDraft();
     window.PosAudio.play('sale', State.soundEnabled);
 
-    try { await loadBootstrap(); } catch { showToast('Sale saved. Refresh to update stock.','#f59e0b'); }
+    const completedSale = queuedOfflineSale || res.sale;
+    if (!queuedOfflineSale) {
+      try { await loadBootstrap(); } catch { showToast('Sale saved. Refresh to update stock.','#f59e0b'); }
+    }
     closeMobileCartSheet();
-    showToast(`Receipt ${res.sale.receipt_no} saved`);
-    openSaleSlipModal(res.sale);
+    showToast(queuedOfflineSale ? `Offline slip ${completedSale.receipt_no} queued — will sync automatically!` : `Receipt ${completedSale.receipt_no} saved`);
+    openSaleSlipModal(completedSale);
 
-    if(res.replayed)return;
-    if (State.settings.auto_print_on_sale === 'true' && window.ThermalEngine.isSerialConnected()) {
+    if(res?.replayed)return;
+    if (State.settings.auto_print_on_sale === 'true' && window.ThermalEngine.isBluetoothConnected?.()) {
       try {
-        await window.ThermalEngine.sendRawEscPosSale(res.sale, State.settings);
+        await window.ThermalEngine.sendBluetoothEscPosSale(completedSale, State.settings);
+        showToast('Printed directly on Bluetooth Mini Thermal Printer!');
+      } catch (err) {
+        showToast(`Bluetooth print warning: ${err.message}`, '#f59e0b');
+      }
+    } else if (State.settings.auto_print_on_sale === 'true' && window.ThermalEngine.isSerialConnected()) {
+      try {
+        await window.ThermalEngine.sendRawEscPosSale(completedSale, State.settings);
         showToast('Printed directly on ESC/POS Mini Thermal Printer!');
       } catch (err) {
         showToast(`ESC/POS warning: ${err.message}`, '#f59e0b');
       }
     } else if (State.settings.auto_print_on_sale === 'true') {
-      const html = window.ThermalEngine.buildSaleSlipHtml(res.sale, State.settings, State.activeSlipWidth);
+      const html = window.ThermalEngine.buildSaleSlipHtml(completedSale, State.settings, State.activeSlipWidth);
       window.ThermalEngine.printThermalHtml(html);
     }
   } catch (err) {
@@ -1510,6 +1546,8 @@ function openSaleSlipModal(sale) {
   document.getElementById('slip-size-switcher').style.display = 'flex';
   document.getElementById('btn-whatsapp-slip').style.display = 'inline-flex';
   document.getElementById('btn-raw-escpos-now').style.display = 'inline-flex';
+  if (document.getElementById('btn-bt-escpos-now')) document.getElementById('btn-bt-escpos-now').style.display = 'inline-flex';
+  if (document.getElementById('btn-rawbt-android-now')) document.getElementById('btn-rawbt-android-now').style.display = 'inline-flex';
   document.getElementById('btn-download-slip-png').style.display = 'inline-flex';
   refreshSlipModalPreview();
   openModal('modal-slip');
@@ -1522,6 +1560,8 @@ function openTagSlipModal(itemsList) {
   document.getElementById('slip-size-switcher').style.display = 'none';
   document.getElementById('btn-whatsapp-slip').style.display = 'none';
   document.getElementById('btn-raw-escpos-now').style.display = 'none';
+  if (document.getElementById('btn-bt-escpos-now')) document.getElementById('btn-bt-escpos-now').style.display = 'none';
+  if (document.getElementById('btn-rawbt-android-now')) document.getElementById('btn-rawbt-android-now').style.display = 'none';
   document.getElementById('btn-download-slip-png').style.display = 'none';
   refreshSlipModalPreview();
   openModal('modal-slip');
@@ -1535,6 +1575,8 @@ function openZReportSlipModal(report, closure = null) {
   document.getElementById('slip-size-switcher').style.display = 'none';
   document.getElementById('btn-whatsapp-slip').style.display = 'none';
   document.getElementById('btn-raw-escpos-now').style.display = 'none';
+  if (document.getElementById('btn-bt-escpos-now')) document.getElementById('btn-bt-escpos-now').style.display = 'none';
+  if (document.getElementById('btn-rawbt-android-now')) document.getElementById('btn-rawbt-android-now').style.display = 'none';
   document.getElementById('btn-download-slip-png').style.display = 'none';
   refreshSlipModalPreview();
   openModal('modal-slip');
@@ -1680,6 +1722,15 @@ function renderSnapQueue(focusFirstEmpty = false) {
             ${!isRestrictedView() ? `<span id="snap-profit-hint-${idx}" class="mono" style="color:#38bdf8;">${askNum > 0 ? `Profit: ${money(estProfit)}` : 'Auto-Audit'}</span>` : ''}
           </label>
           <input type="number" class="price-hero-input snap-price-field" data-idx="${idx}" value="${esc(q.asking_price)}" min="1" placeholder="e.g. 2400" />
+          ${window.BaleTierPricer ? `
+            <div class="snap-card-tiers">
+              ${window.BaleTierPricer.computeBaleTiers(estCost).map((t) => `
+                <button type="button" class="snap-tier-mini" onclick="window.BaleTierPricer.applySingleCardTier(${idx}, ${t.price}, '${esc(t.grade)}')">
+                  ${esc(t.short.replace(' Branded', ''))}<strong>${money(t.price)}</strong>
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
         </div>
 
         <div class="snap-card-row-2" style="display:grid;grid-template-columns:1.4fr 1fr;gap:7px;">
@@ -2721,7 +2772,10 @@ window.openSlipReturnModal = async function (saleId) {
               <td class="mono">${money(ln.line_total)}</td>
               <td>
                 ${activeQty > 0
-                  ? `<button class="btn btn-warning" style="padding:4px 9px;font-size:11px;" onclick="returnSingleLineItem(${sale.id}, ${ln.id}, ${sale.items_count})">Return 1 Pc</button>`
+                  ? `<div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      <button class="btn btn-success" style="padding:4px 9px;font-size:11px;" onclick="window.ExchangeFlow.startItemExchange(${sale.id}, ${ln.id}, ${sale.items_count})">${icon('swap', 12)} Exchange 1 Pc</button>
+                      <button class="btn btn-warning" style="padding:4px 9px;font-size:11px;" onclick="returnSingleLineItem(${sale.id}, ${ln.id}, ${sale.items_count})">Return 1 Pc</button>
+                    </div>`
                   : `<span class="badge badge-red">Returned</span>`}
               </td>
             </tr>

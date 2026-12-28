@@ -307,3 +307,243 @@ button:disabled{opacity:.52;cursor:not-allowed;transform:none}
 #selected-groups li{display:flex;align-items:center;gap:6px;border-radius:8px;background:var(--bg-panel);border:1px solid var(--border);padding:8px 10px;font-weight:600}
 #selected-groups li:before{content:'✓';color:var(--danger-text)}
 #confirm-archive{scroll-margin:90px 0 100px}
+
+/* ========================================================================= */
+/* RETAIL POS 4.4 — CONTRAST FIXES & PREMIUM AUTOMATION COMPONENTS           */
+/* ========================================================================= */
+@media screen {
+  /* 1. Crisp AAA Contrast in Light Mode & Sidebar Active Pill */
+  [data-theme=light] label,
+  [data-theme=light] .panel-title,
+  [data-theme=light] .data-table td,
+  [data-theme=light] .input,
+  [data-theme=light] select,
+  [data-theme=light] textarea {
+    color: var(--text-main) !important;
+  }
+
+  [data-theme=light] .chip.active,
+  [data-theme=light] .btn-success,
+  [data-theme=light] .btn-primary {
+    background: var(--green) !important;
+    background-image: none !important;
+    color: #ffffff !important;
+    border-color: transparent !important;
+  }
+
+  [data-theme=light] .chip:not(.active) {
+    background: var(--bg-input);
+    color: var(--text-main);
+    border-color: var(--border-light);
+  }
+
+  @media (min-width: 861px) {
+    .nav-tabs .nav-btn.active {
+      background: #acf0c9 !important;
+      color: #07291f !important;
+      font-weight: 800;
+    }
+    .nav-tabs .nav-btn.active svg {
+      color: #07291f !important;
+    }
+  }
+
+  /* 2. Exchange Credit Banner inside POS Cart */
+  .exchange-banner {
+    background: var(--tint);
+    border: 1.5px solid var(--success);
+    border-radius: 12px;
+    padding: 10px 12px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .exchange-banner-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .exchange-banner-math {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 7px;
+    border-top: 1px dashed var(--border-light);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .exchange-banner-math strong {
+    font-size: 16px;
+    font-weight: 800;
+  }
+
+  /* 3. Rapid Bale Unpack 1-Tap Tier Pricer Bar & Card Chips */
+  .bale-tier-bar {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 11px 14px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .tier-bar-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--accent);
+  }
+
+  .tier-chips-wrap {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
+  .tier-preset-btn {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-light);
+    padding: 6px 11px;
+    font-size: 12px;
+    gap: 6px;
+  }
+
+  .tier-preset-btn strong {
+    color: var(--accent);
+    font-weight: 800;
+  }
+
+  .tier-preset-btn:hover {
+    background: var(--tint);
+    border-color: var(--accent);
+  }
+
+  .snap-card-tiers {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 6px;
+  }
+
+  .snap-tier-mini {
+    background: var(--bg-input);
+    border: 1px solid var(--border-light);
+    border-radius: 7px;
+    padding: 4px 3px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-soft);
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  .snap-tier-mini strong {
+    display: block;
+    color: var(--accent);
+    font-size: 11px;
+  }
+
+  .snap-tier-mini:hover {
+    background: var(--tint);
+    border-color: var(--accent);
+  }
+
+  /* 4. Camera Barcode Scanner Viewport, Digest Box & Keep-Alive Row */
+  .scanner-viewport {
+    position: relative;
+    width: 100%;
+    height: 250px;
+    border-radius: 13px;
+    overflow: hidden;
+    background: #071311;
+    border: 1px solid var(--border-light);
+  }
+
+  .scanner-viewport video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .scanner-laser-frame {
+    position: absolute;
+    inset: 22px 32px;
+    border: 2px solid #67dbb5;
+    border-radius: 12px;
+    box-shadow: 0 0 0 999px rgba(5, 16, 14, 0.38);
+    pointer-events: none;
+  }
+
+  .scanner-laser-frame::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 50%;
+    height: 2px;
+    background: #acf0c9;
+  }
+
+  .digest-preview-box {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px 14px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 11.8px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 310px;
+    overflow-y: auto;
+    color: var(--text-main);
+  }
+
+  .keepalive-row {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .slip-actions-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #offline-sync-pill {
+    padding: 5px 10px;
+    font-size: 11.5px;
+    min-height: 32px;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 640px) {
+    .slip-actions-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .slip-actions-grid #btn-whatsapp-slip {
+      grid-column: auto;
+    }
+    .snap-card-tiers {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}
+

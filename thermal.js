@@ -8,6 +8,17 @@
 window.ThermalEngine = (() => {
   let serialPort = null;
   let serialWriter = null;
+  let btDevice = null;
+  let btCharacteristic = null;
+
+  function parseExchangeNote(notes) {
+    const str = String(notes || '');
+    const m = str.match(/EXCHANGE\|([^|]+)\|([^|]+)\|([0-9.]+)/);
+    if (!m) return null;
+    const credit = amount(m[3]);
+    if (!(credit > 0)) return null;
+    return { from_receipt: m[1], returned_sku: m[2], credit };
+  }
 
   const CODE128B_PATTERNS = [
     '11011001100','11001101100','11001100110','10010011000','10010001100','10001001100','10011001000','10011000100',
@@ -95,9 +106,11 @@ window.ThermalEngine = (() => {
     }).join('');
 
     const totalDiscount = Number(sale.total_discount || 0);
+    const exInfo = parseExchangeNote(sale.notes);
+    const exDiff = exInfo ? Math.max(0, amount(Number(sale.grand_total || 0) - exInfo.credit)) : 0;
     const refundedBanner = sale.status === 'REFUNDED'
       ? `<div class="t-savings-banner">*** REFUNDED / CANCELLED SLIP ***</div>`
-      : '';
+      : (sale.is_offline_queued ? `<div class="t-savings-banner">OFFLINE SLIP • AUTO-SYNCS ONLINE</div>` : '');
 
     return `
       <div class="thermal-paper ${widthClass}">
@@ -162,6 +175,19 @@ window.ThermalEngine = (() => {
           <span>NET PAYABLE</span>
           <span>${fmtMoney(sale.grand_total, cur)}</span>
         </div>
+
+        ${exInfo ? `
+          <div style="border:1px dashed #000;padding:4px 6px;margin:5px 0;font-size:10.8px;">
+            <div style="display:flex;justify-content:space-between;">
+              <span>Exchange (${escapeHtml(exInfo.from_receipt)}):</span>
+              <strong>-${fmtMoney(exInfo.credit, cur)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-top:2px;font-weight:900;">
+              <span>BALANCE DIFFERENCE:</span>
+              <span>${fmtMoney(exDiff, cur)}</span>
+            </div>
+          </div>
+        ` : ''}
 
         ${showSavings && totalDiscount > 0 ? `
           <div class="t-savings-banner">SPECIAL SAVINGS: ${fmtMoney(totalDiscount, cur)}</div>
@@ -375,6 +401,11 @@ window.ThermalEngine = (() => {
     y += 7;
     rowLR('NET PAYABLE:', fmtMoney(sale.grand_total, cur), true);
     y += 6;
+    const pngEx = parseExchangeNote(sale.notes);
+    if (pngEx) {
+      rowLR(`Exchange (${pngEx.from_receipt}):`, `-${fmtMoney(pngEx.credit, cur)}`);
+      rowLR('BALANCE DIFFERENCE:', fmtMoney(Math.max(0, amount(sale.grand_total - pngEx.credit)), cur), true);
+    }
     rowLR('Payment Mode:', sale.payment_method);
     if (Number(sale.cash_paid) > 0) {
       rowLR('Cash Tendered:', fmtMoney(sale.cash_tendered || sale.cash_paid, cur));
@@ -444,13 +475,60 @@ window.ThermalEngine = (() => {
     return Boolean(serialPort && serialWriter);
   }
 
-  async function sendRawEscPosSale(sale, settings = {}) {
-    if (!serialWriter) throw new Error('Mini Serial Thermal Printer not connected');
+  function isBluetoothConnected() {
+    return Boolean(btDevice && btDevice.gatt && btDevice.gatt.connected && btCharacteristic);
+  }
+
+  function getBluetoothPrinterName() {
+    return isBluetoothConnected() ? (btDevice.name || 'BLE Printer') : '';
+  }
+
+  async function connectBluetoothPrinter() {
+    if (!('bluetooth' in navigator)) {
+      throw new Error('WebBluetooth requires Chrome/Edge on Android, Windows, or macOS. On Android you can also use RawBT mode!');
+    }
+    const BLE_SERVICES = [
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+      '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+      '0000ff00-0000-1000-8000-00805f9b34fb',
+      '0000ffe0-0000-1000-8000-00805f9b34fb'
+    ];
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: BLE_SERVICES
+    });
+    const server = await device.gatt.connect();
+    const services = await server.getPrimaryServices();
+    let writableChar = null;
+    for (const svc of services) {
+      const chars = await svc.getCharacteristics();
+      for (const ch of chars) {
+        if (ch.properties.write || ch.properties.writeWithoutResponse) {
+          writableChar = ch;
+          break;
+        }
+      }
+      if (writableChar) break;
+    }
+    if (!writableChar) {
+      throw new Error('Connected Bluetooth device does not expose an ESC/POS printable characteristic.');
+    }
+    btDevice = device;
+    btCharacteristic = writableChar;
+    device.addEventListener('gattserverdisconnected', () => {
+      btCharacteristic = null;
+    });
+    return device.name || 'Bluetooth Thermal Printer';
+  }
+
+  function buildRawEscPosBytes(sale, settings = {}) {
     const enc = new TextEncoder();
     const cols = (settings.printer_width || '58mm') === '80mm' ? 48 : 32;
     const cur = settings.currency || 'Rs.';
     const line = '-'.repeat(cols) + '\n';
     const dline = '='.repeat(cols) + '\n';
+    const exInfo = parseExchangeNote(sale.notes);
 
     function lr(left, right) {
       const l = String(left);
@@ -469,7 +547,7 @@ window.ThermalEngine = (() => {
     pushBytes(0x1B, 0x61, 0x01, 0x1B, 0x45, 0x01, 0x1D, 0x21, 0x10);
     pushText(`${settings.shop_name || 'Your shop'}\n`);
     pushBytes(0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00);
-    if (settings.shop_tagline) pushText(settings.shop_tagline+'\n');
+    if (settings.shop_tagline) pushText(settings.shop_tagline + '\n');
     if (settings.shop_address) pushText(`${settings.shop_address}\n`);
     if (settings.shop_phone) pushText(`Ph: ${settings.shop_phone}\n`);
     pushText(dline);
@@ -484,7 +562,7 @@ window.ThermalEngine = (() => {
       pushText(lr(`  ${activeUnits(it)} x ${amount(it.sold_price)} [${it.sku}]`, `${amount(it.line_total)}`));
     }
     pushText(line);
-    if (sale.tax_amount) pushText(lr('Tax:',fmtMoney(sale.tax_amount,cur)));
+    if (sale.tax_amount) pushText(lr('Tax:', fmtMoney(sale.tax_amount, cur)));
     pushText(lr('Asking Total:', `${cur} ${amount(sale.asking_subtotal)}`));
     if (Number(sale.total_discount) > 0) {
       pushText(lr('Bargain Discount:', `-${cur} ${amount(sale.total_discount)}`));
@@ -493,10 +571,16 @@ window.ThermalEngine = (() => {
     pushBytes(0x1B, 0x45, 0x01, 0x1D, 0x21, 0x10);
     pushText(lr('NET TOTAL:', `${cur} ${amount(sale.grand_total)}`));
     pushBytes(0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00);
+    if (exInfo) {
+      pushText(lr(`Exch (${exInfo.from_receipt}):`, `-${cur} ${amount(exInfo.credit)}`));
+      pushBytes(0x1B, 0x45, 0x01);
+      pushText(lr('BALANCE DIFF:', `${cur} ${Math.max(0, amount(sale.grand_total - exInfo.credit))}`));
+      pushBytes(0x1B, 0x45, 0x00);
+    }
     pushText(line);
     pushText(lr('Payment:', sale.payment_method));
-    if(sale.digital_paid) pushText(lr(sale.digital_channel || 'Digital',fmtMoney(sale.digital_paid,cur)));
-    if(sale.status==='REFUNDED')pushText('REFUNDED\n');
+    if (sale.digital_paid) pushText(lr(sale.digital_channel || 'Digital', fmtMoney(sale.digital_paid, cur)));
+    if (sale.status === 'REFUNDED') pushText('REFUNDED\n');
     if (Number(sale.cash_paid) > 0) {
       pushText(lr('Cash Received:', `${cur} ${amount(sale.cash_tendered || sale.cash_paid)}`));
       pushText(lr('Change Back:', `${cur} ${amount(sale.change_returned || 0)}`));
@@ -509,9 +593,43 @@ window.ThermalEngine = (() => {
     pushText(`\n${settings.receipt_footer_note || 'Thank You!'}\n\n\n\n`);
     pushBytes(0x1D, 0x56, 0x42, 0x00);
 
+    const totalLen = chunks.reduce((sum, arr) => sum + arr.length, 0);
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
     for (const c of chunks) {
-      await serialWriter.write(c);
+      merged.set(c, offset);
+      offset += c.length;
     }
+    return merged;
+  }
+
+  async function sendRawEscPosSale(sale, settings = {}) {
+    if (!serialWriter) throw new Error('Mini Serial Thermal Printer not connected');
+    const bytes = buildRawEscPosBytes(sale, settings);
+    await serialWriter.write(bytes);
+  }
+
+  async function sendBluetoothEscPosSale(sale, settings = {}) {
+    if (!isBluetoothConnected()) throw new Error('Bluetooth Thermal Printer not connected');
+    const bytes = buildRawEscPosBytes(sale, settings);
+    const chunkSize = 100;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.slice(i, i + chunkSize);
+      if (btCharacteristic.properties.writeWithoutResponse && btCharacteristic.writeValueWithoutResponse) {
+        await btCharacteristic.writeValueWithoutResponse(slice);
+      } else {
+        await btCharacteristic.writeValue(slice);
+      }
+      await new Promise((r) => setTimeout(r, 18));
+    }
+  }
+
+  function sendAndroidRawBtSale(sale, settings = {}) {
+    const bytes = buildRawEscPosBytes(sale, settings);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    const b64 = btoa(binary);
+    window.location.href = `rawbt:base64,${b64}`;
   }
 
   function buildWhatsAppReceiptUrl(sale, settings = {}) {
@@ -529,6 +647,8 @@ window.ThermalEngine = (() => {
       sale.tax_amount ? 'Tax '+fmtMoney(sale.tax_amount,cur) : null,
       sale.status==='REFUNDED' ? 'REFUNDED' : null,
       `*NET TOTAL: ${cur} ${amount(sale.grand_total).toLocaleString()}*`,
+      parseExchangeNote(sale.notes) ? `Exchange Credit (${parseExchangeNote(sale.notes).from_receipt}): *-${cur} ${amount(parseExchangeNote(sale.notes).credit).toLocaleString()}*` : null,
+      parseExchangeNote(sale.notes) ? `*BALANCE DIFFERENCE: ${cur} ${Math.max(0, amount(sale.grand_total - parseExchangeNote(sale.notes).credit)).toLocaleString()}*` : null,
       `Paid via: ${sale.payment_method}`,
       `${settings.receipt_footer_note || 'Thank you for shopping!'}`
     ].filter(Boolean).join('\n');
@@ -539,6 +659,7 @@ window.ThermalEngine = (() => {
   }
 
   return {
+    parseExchangeNote,
     generateBarcodeSvg,
     buildSaleSlipHtml,
     buildItemTagSlipHtml,
@@ -548,6 +669,12 @@ window.ThermalEngine = (() => {
     connectEscPosSerial,
     isSerialConnected,
     sendRawEscPosSale,
+    connectBluetoothPrinter,
+    isBluetoothConnected,
+    getBluetoothPrinterName,
+    sendBluetoothEscPosSale,
+    sendAndroidRawBtSale,
+    buildRawEscPosBytes,
     buildWhatsAppReceiptUrl
   };
 })();

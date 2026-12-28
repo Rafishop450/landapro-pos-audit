@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d302a" />
   <title>Retail POS • Shop access</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/retail.css" />
 </head>
@@ -211,6 +213,7 @@
           <strong id="hdr-live-stock" style="color:#a78bfa;">0 pcs</strong>
         </div>
 
+        <button type="button" class="btn btn-warning" id="offline-sync-pill" hidden></button>
         <button type="button" class="icon-pill-btn" id="btn-toggle-sound" title="Toggle POS Audio"></button>
         <button type="button" class="icon-pill-btn" id="btn-toggle-theme" title="Switch Dark / Daylight Theme"></button>
         <button type="button" class="icon-pill-btn" id="btn-toggle-lock" title="Quick Counter PIN Lock"></button>
@@ -252,6 +255,7 @@
                   <span data-icon="search"></span>
                   <input type="text" id="pos-search" class="input" placeholder="Scan a barcode or search stock" autocomplete="off" />
                 </div>
+                <button type="button" class="btn btn-ghost" id="btn-pos-camera-scan" title="Scan barcode with camera"><span data-icon="scan"></span> Scan</button>
                 <select id="pos-price-filter" class="input">
                   <option value="all">All Prices</option>
                   <option value="u1000">Under 1,000</option>
@@ -286,6 +290,7 @@
               </div>
             </div>
 
+            <div id="pos-exchange-banner" class="exchange-banner" hidden></div>
             <div class="cart-items-list" id="cart-items-list"></div>
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -429,6 +434,8 @@
             </div>
           </div>
 
+          <div id="bale-tier-pricer-bar" class="bale-tier-bar"></div>
+
           <div id="camera-live-panel" style="display:none;background:var(--bg-input);border:1px solid #38bdf8;border-radius:15px;padding:16px;margin-bottom:16px;text-align:center;">
             <video id="camera-video" autoplay playsinline style="max-width:460px;width:100%;border-radius:12px;background:#000;"></video>
             <div style="margin-top:12px;display:flex;justify-content:center;gap:10px;">
@@ -469,6 +476,7 @@
               <input type="date" id="audit-custom-start" class="input" style="padding:5px 8px;font-size:12px;" />
               <input type="date" id="audit-custom-end" class="input" style="padding:5px 8px;font-size:12px;" />
               <button class="btn btn-ghost" id="btn-audit-custom" style="padding:6px 11px;font-size:12px;">Go</button>
+              <button class="btn btn-ghost" id="btn-owner-audit-digest" style="padding:7px 12px;font-size:12px;"><span data-icon="whatsapp"></span> Owner Digest</button>
               <button class="btn btn-primary" id="btn-print-z-slip" style="padding:7px 13px;font-size:12px;"><span data-icon="printer"></span> Print Z-Slip</button>
               <button class="btn btn-success" id="btn-open-day-close" style="padding:7px 13px;font-size:12px;"><span data-icon="lock"></span> Drawer Z-Close</button>
               <button class="btn btn-ghost" id="btn-export-audit-csv" style="padding:7px 12px;font-size:12px;"><span data-icon="download"></span> CSV</button>
@@ -621,6 +629,7 @@
                 <option value="all">All Items</option>
               </select>
               <button class="btn btn-ghost" id="download-stock">Export CSV</button><button class="btn btn-ghost" id="btn-manage-categories-inv"><span data-icon="palette"></span> Categories</button>
+              <button class="btn btn-ghost" id="btn-generate-promo-poster"><span data-icon="share"></span> WA Promo Poster</button>
               <button class="btn btn-primary" id="btn-print-selected-tags"><span data-icon="printer"></span> Print Selected Tags</button>
             </div>
           </div>
@@ -636,9 +645,10 @@
           <div class="panel spotlight-card ops-slips-panel">
             <div class="panel-header">
               <div class="panel-title"><span class="title-icon-box" data-icon="receipt"></span> Receipts &amp; returns</div>
-              <div style="display:flex;gap:6px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <input type="text" id="sales-search-input" class="input mono" placeholder="Slip # (RCP-...) or Buyer" />
                 <button class="btn btn-primary" id="btn-search-sales"><span data-icon="search"></span> Find</button>
+                <button type="button" class="btn btn-ghost" id="btn-sales-camera-scan" title="Scan printed receipt barcode"><span data-icon="scan"></span> Scan Slip</button>
               </div>
             </div>
             <div style="max-height:390px;overflow-y:auto;">
@@ -848,16 +858,25 @@
               </div>
               <div style="display:flex;gap:10px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-primary" id="btn-connect-escpos"><span data-icon="bolt"></span> Direct USB/Serial ESC/POS</button>
+                <button type="button" class="btn btn-ghost" id="btn-connect-bluetooth"><span data-icon="bluetooth"></span> Pair Bluetooth Printer</button>
                 <button type="button" class="btn btn-success" id="btn-test-thermal-slip"><span data-icon="receipt"></span> Preview Sample Slip</button>
               </div>
             </div>
 
             <div class="panel spotlight-card">
               <div class="panel-header">
-                <div class="panel-title"><span class="title-icon-box" data-icon="phone"></span> Use another device</div>
+                <div class="panel-title"><span class="title-icon-box" data-icon="phone"></span> Use another device &amp; Offline App</div>
+                <button type="button" class="btn btn-primary" id="btn-install-pwa" hidden><span data-icon="download"></span> Install App</button>
               </div>
-              <p class="fine">Open the sign-in link on your phone and use the same shop account to sync stock photos.</p>
+              <p class="fine">Open the sign-in link on your phone to sync stock photos, install as a full-screen offline-ready app, or connect a 10-minute monitor to keep cloud hosting instant 24/7.</p>
               <div id="lan-urls-box"></div>
+              <div class="keepalive-row">
+                <div>
+                  <div style="font-size:10.5px;font-weight:700;color:var(--text-muted);">24/7 INSTANT WAKE HEALTH ENDPOINT</div>
+                  <div class="mono" id="keepalive-url-text" style="font-size:12px;font-weight:700;color:var(--accent);overflow-wrap:anywhere;">/api/health</div>
+                </div>
+                <button type="button" class="btn btn-ghost" id="btn-copy-keepalive"><span data-icon="copy"></span> Copy URL</button>
+              </div>
             </div>
 
             <div class="panel spotlight-card">
@@ -928,7 +947,9 @@
         <button class="btn btn-success slip-print-hero" id="btn-print-slip-now">
           <span data-icon="printer"></span> PRINT SLIP ON MINI PRINTER NOW (Enter)
         </button>
-        <button class="btn btn-primary" id="btn-raw-escpos-now"><span data-icon="bolt"></span> Direct ESC/POS</button>
+        <button class="btn btn-primary" id="btn-bt-escpos-now"><span data-icon="bluetooth"></span> Bluetooth BLE</button>
+        <button class="btn btn-ghost" id="btn-rawbt-android-now"><span data-icon="phone"></span> Android RawBT</button>
+        <button class="btn btn-ghost" id="btn-raw-escpos-now"><span data-icon="bolt"></span> USB ESC/POS</button>
         <button class="btn btn-ghost" id="btn-download-slip-png"><span data-icon="image"></span> Save Slip PNG</button>
         <a id="btn-whatsapp-slip" href="#" target="_blank" rel="noopener" class="btn btn-ghost" style="text-decoration:none;"><span data-icon="whatsapp"></span> WhatsApp</a>
       </div>
@@ -993,7 +1014,7 @@
       <div class="panel-header">
         <div class="panel-title">
           <span class="title-icon-box" data-icon="scale"></span>
-          <span>Quick Quick sale</span>
+          <span>Quick sale</span>
         </div>
         <button class="btn btn-ghost" onclick="closeModal('modal-quick-loose')" style="padding:5px 10px;"><span data-icon="x"></span></button>
       </div>
@@ -1093,6 +1114,25 @@
     </div>
   </div>
 
+  <!-- MODAL 6: BUILT-IN CAMERA BARCODE & SLIP SCANNER -->
+  <div class="modal-backdrop" id="modal-barcode-scanner">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="panel-header">
+        <div class="panel-title"><span class="title-icon-box" data-icon="scan"></span> <span>Camera Barcode &amp; Slip Scanner</span></div>
+        <button class="btn btn-ghost" id="btn-close-barcode-scanner" aria-label="Close scanner" style="padding:5px 10px;"><span data-icon="x"></span></button>
+      </div>
+      <div id="barcode-video-wrap" class="scanner-viewport">
+        <video id="barcode-scan-video" autoplay playsinline muted></video>
+        <div class="scanner-laser-frame"></div>
+      </div>
+      <p class="fine" id="barcode-scan-status" style="margin:10px 0;">Point camera at Mini Price Tag (LM-...) or Customer Slip barcode (RCP-...).</p>
+      <form id="form-barcode-manual" style="display:flex;gap:8px;">
+        <input type="text" id="barcode-manual-input" class="input mono" style="flex:1;" placeholder="Or type / scan SKU (LM-1001) or RCP-..." autocomplete="off" />
+        <button type="submit" class="btn btn-success"><span data-icon="check"></span> Go</button>
+      </form>
+    </div>
+  </div>
+
   <div class="toast-container" id="toast-container" role="status" aria-live="polite"></div>
 
   <script src="/icons.js"></script>
@@ -1100,5 +1140,6 @@
   <script src="/app.js"></script>
   <script src="/retail.js"></script>
   <script src="/recovery.js"></script>
+  <script src="/features.js"></script>
 </body>
 </html>

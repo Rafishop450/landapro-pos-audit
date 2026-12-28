@@ -1,0 +1,19 @@
+{
+  "name": "Rafi Shop • Retail POS & Auto-Audit",
+  "short_name": "Rafi POS",
+  "description": "Multi-shop retail point of sale, 58mm/80mm thermal receipts, bale ROI and automated financial audits.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1919",
+  "theme_color": "#0d302a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

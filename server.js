@@ -344,7 +344,11 @@ async function performAutoDailyBackup(shopId, closing) {
 
 function serveStaticFile(res, filePath) {
   const ext = path.extname(filePath).toLowerCase();
+  const base = path.basename(filePath).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  const cacheHdr = (base === 'sw.js' || base === 'manifest.webmanifest' || base === 'index.html')
+    ? 'no-store, no-cache, must-revalidate'
+    : 'no-cache';
   fs.readFile(filePath, (err, content) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -353,7 +357,7 @@ function serveStaticFile(res, filePath) {
     }
     res.writeHead(200, {
       'Content-Type': mime,
-      'Cache-Control': 'no-cache'
+      'Cache-Control': cacheHdr
     });
     res.end(content);
   });
@@ -378,7 +382,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        app: 'Retail POS 4.4.2',
+        app: 'Retail POS 4.4.3',
         node: process.version,
         uptime_sec: Math.round(process.uptime()),
         temporaryStorage, storage

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'retail-pos-shell-v4.4.2';
+const CACHE_NAME = 'retail-pos-shell-v4.4.3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -12,7 +12,6 @@ const SHELL_ASSETS = [
   '/retail.js',
   '/recovery.js',
   '/features.js',
-  '/manifest.webmanifest',
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',
@@ -39,13 +38,19 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Never cache private API responses or dynamic SSE streams in shared browser storage
-  if (url.pathname.startsWith('/api/')) return;
+  // Never cache private API responses, SSE streams, or the live PWA manifest
+  if (url.pathname.startsWith('/api/') || url.pathname === '/manifest.webmanifest') return;
 
   event.respondWith(
     fetch(req)

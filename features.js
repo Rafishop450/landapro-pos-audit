@@ -16,25 +16,110 @@
   // 1. PWA INSTALLER, 24/7 KEEP-ALIVE & OFFLINE SALE QUEUE
   // --------------------------------------------------------------------------
   let deferredInstallPrompt = null;
+  let swRegistration = null;
+  let pendingUpdateReload = false;
+  let reloadTriggered = false;
   let flushingOffline = false;
 
-  function syncPwaButtonsVisibility() {
-    const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+  function isIosSafariDevice() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return isIOS && !window.MSStream;
+  }
+
+  function isRunningStandalone() {
+    return Boolean(
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.matchMedia?.('(display-mode: window-controls-overlay)')?.matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  async function syncPwaButtonsVisibility() {
+    const standalone = isRunningStandalone();
+    let relatedInstalled = false;
+    if (!standalone && typeof navigator.getInstalledRelatedApps === 'function') {
+      try {
+        const apps = await navigator.getInstalledRelatedApps();
+        if (apps && apps.length > 0) relatedInstalled = true;
+      } catch {}
+    }
+
+    // Only show Install button when 1-click native OS prompt is genuinely available (not yet installed),
+    // or on iPhone/iPad Safari when not yet added to Home Screen. Never show a fake link modal!
+    const canInstallNow = !standalone && !relatedInstalled && (Boolean(deferredInstallPrompt) || isIosSafariDevice());
     document.querySelectorAll('.pwa-install-trigger').forEach((btn) => {
-      btn.hidden = Boolean(isStandalone);
-      if (deferredInstallPrompt) {
-        btn.classList.add('btn-primary');
-        btn.classList.remove('btn-ghost');
-      }
+      btn.hidden = !canInstallNow;
     });
+
+    const statusBadge = document.getElementById('pwa-status-badge');
+    if (statusBadge) {
+      statusBadge.textContent = standalone
+        ? 'Installed App • Auto-Update v4.4.3'
+        : (canInstallNow ? 'Web Mode • Auto-Update v4.4.3' : 'App Installed • Auto-Update v4.4.3');
+    }
+  }
+
+  function safelyApplyNewServiceWorker() {
+    if (reloadTriggered) return;
+    const hasUnsavedBasket = Array.isArray(window.State?.cart) && window.State.cart.length > 0;
+    if (hasUnsavedBasket || window.State?.busy) {
+      pendingUpdateReload = true;
+      showToast('App update downloaded — will apply automatically after current sale.');
+      return;
+    }
+    reloadTriggered = true;
+    window.location.reload();
   }
 
   function registerPwaAndKeepAlive() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          swRegistration = reg;
+          reg.update().catch(() => {});
+
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+
+          reg.addEventListener('updatefound', () => {
+            const newWorker = reg.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                newWorker.postMessage({ type: 'SKIP_WAITING' });
+              }
+            });
+          });
+        })
+        .catch(() => {});
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // Reload automatically only when upgrading an existing version, not on first-ever visit
+        if (hadController) {
+          safelyApplyNewServiceWorker();
+        }
+      });
+
+      // Automatically check for new deployments whenever app comes to foreground & every 5 minutes
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          swRegistration?.update().catch(() => {});
+          if (pendingUpdateReload && (!window.State?.cart?.length && !window.State?.busy)) {
+            safelyApplyNewServiceWorker();
+          }
+        }
+      });
+      setInterval(() => {
+        if (navigator.onLine) swRegistration?.update().catch(() => {});
+      }, 5 * 60 * 1000);
     }
 
     syncPwaButtonsVisibility();
+    window.matchMedia?.('(display-mode: standalone)')?.addEventListener?.('change', syncPwaButtonsVisibility);
 
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
@@ -44,9 +129,9 @@
 
     window.addEventListener('appinstalled', () => {
       deferredInstallPrompt = null;
-      document.querySelectorAll('.pwa-install-trigger').forEach((b) => { b.hidden = true; });
+      syncPwaButtonsVisibility();
       closeModal('modal-install-guide');
-      showToast('App installed on this device!');
+      showToast('App installed! Future updates will apply automatically.');
     });
 
     // Lightweight 9-minute shop-hours keep-alive ping to prevent idle cold-starts while open
@@ -59,10 +144,6 @@
     const healthUrlEl = document.getElementById('keepalive-url-text');
     if (healthUrlEl) {
       healthUrlEl.textContent = `${window.location.origin}/api/health`;
-    }
-    const installUrlEl = document.getElementById('install-app-url-text');
-    if (installUrlEl) {
-      installUrlEl.textContent = window.location.origin;
     }
   }
 
@@ -795,26 +876,46 @@
   document.addEventListener('DOMContentLoaded', () => {
     registerPwaAndKeepAlive();
 
-    // PWA Install & Keep-Alive Copy
+    // PWA Native 1-Click Install & Silent Auto-Update Trigger
     const triggerInstallOrGuide = async () => {
       if (deferredInstallPrompt) {
         deferredInstallPrompt.prompt();
         const choice = await deferredInstallPrompt.userChoice;
-        if (choice?.outcome === 'accepted') deferredInstallPrompt = null;
+        if (choice?.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          syncPwaButtonsVisibility();
+        }
         return;
       }
-      openModal('modal-install-guide');
+      if (isIosSafariDevice()) {
+        openModal('modal-install-guide');
+      }
     };
     document.querySelectorAll('.pwa-install-trigger').forEach((btn) => {
       btn.addEventListener('click', triggerInstallOrGuide);
     });
 
-    document.getElementById('btn-copy-install-url')?.addEventListener('click', async () => {
+    document.getElementById('btn-force-app-update')?.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(window.location.origin);
-        showToast('Copied App Link! Paste into Chrome, Edge, or Safari to install.');
+        showToast('Checking & applying latest app update...');
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        // Re-fetch manifest & icons fresh so browser updates installed shortcut assets
+        await Promise.allSettled([
+          fetch('/manifest.webmanifest?v=4.4.3', { cache: 'reload' }),
+          fetch('/icon-192.png?v=4.4.3', { cache: 'reload' }),
+          fetch('/icon-512.png?v=4.4.3', { cache: 'reload' }),
+          fetch('/icon-maskable-512.png?v=4.4.3', { cache: 'reload' })
+        ]);
+        if (swRegistration) {
+          await swRegistration.update().catch(() => {});
+          if (swRegistration.waiting) swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        setTimeout(() => window.location.reload(), 350);
       } catch {
-        showToast(window.location.origin);
+        window.location.reload();
       }
     });
 
